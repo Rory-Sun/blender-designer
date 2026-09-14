@@ -21,6 +21,8 @@ python -m http.server 8899 --bind 127.0.0.1 --directory web
 - 拖动一天时间轴或切换睡眠、进食、日常和运动事件。播放一整天约 120 秒。
 - 心脏收缩、肺部扩张和消化高亮是教育性动画；器官节律与一天快进分开控制。
 - 动画可暂停；系统的减少动态效果偏好会使器官动画默认暂停。
+- “展开解剖部件”从原始 Blender 模型载入 2,331 个独立命名部件，平滑展开；再次点击重新组合。滑杆可查看任意展开程度，展开时仍可旋转、缩放和筛选系统。开启全部系统并保留外壳可显示全部部件。
+- 展开时保持静态并暂时关闭器官点选，组合后恢复器官点选与视角。原有系统筛选会保留。减少动态效果偏好下直接切换，不播放展开动画。
 
 ## 文件
 
@@ -32,6 +34,9 @@ python -m http.server 8899 --bind 127.0.0.1 --directory web
 - `../web/anatomy/`：独立的网页入口、样式、交互源码和已构建脚本。
 - `../web/anatomy/assets/manifest.json`：结构组清单。
 - `../web/anatomy/assets/web-lod.json`：完整模型与网页版本的三角面数量。
+- `export_parts.py`：从原始源文件导出可展开部件，不修改合并模型。运行方式与 `build_atlas.py` 相同，将 `--python` 的参数改为 `anatomy/export_parts.py`。
+- `../web/anatomy/assets/anatomical-parts.json` 与 `.bin`：部件原始名称、归属、原位坐标和分批网格。按需首次加载约 54 MB。2,332 个候选中 `Ciliary body-curve.r` 没有有效三角面，因此实际可见部件为 2,331 个；数量不等同于人体器官总数。
+- `../web/anatomy/parts.js`：按系统批量绘制、按原始部件整体平移，不随机切碎网格。归位参数归零并重新显示原有精细模型，避免累积坐标误差。
 - `../web/anatomy/verification.json`：浏览器交互检查结果，通过页面暴露的只读 `atlasStatus()` 读取状态。
 - `interface-concept-dark.png`：依据用户参考生成的暗色界面方向。
 

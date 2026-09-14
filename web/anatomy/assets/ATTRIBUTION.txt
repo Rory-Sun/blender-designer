@@ -27,6 +27,9 @@ Annotation/helper objects and segmentation overlays were excluded. Meshes were
 grouped into selectable systems, some surfaces subdivided and skin boundaries
 welded. New digital-atlas materials were authored. GLB exported for browser use.
 Anatomical mesh derivatives retain the applicable source licenses and attribution.
+The exploded-view anatomical-parts files retain individual source object names
+and locations. Their surfaces are separately simplified in Blender and batched
+by system. Expansion translates source parts without fracturing their meshes.
 The interactive day and organ animations are educational illustrative additions,
 not measured patient data or physiologically validated simulation.
 

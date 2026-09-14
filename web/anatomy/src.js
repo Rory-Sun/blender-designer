@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { AnatomicalExplosion } from './parts.js';
 
 const $=id=>document.getElementById(id);
 const systems=[['circulatory','循环系统','#da9774'],['respiratory','呼吸系统','#89b9d7'],['digestive','消化系统','#d8b080'],['urinary','泌尿系统','#ae8c97'],['skeletal','骨骼结构','#8ba2bb'],['nervous','神经系统','#bdb18f'],['muscular','肌肉系统','#a8797e']];
@@ -31,6 +32,7 @@ const content={
 };
 let selected='heart',tab='overview',minute=540,playing=false,motion=!matchMedia('(prefers-reduced-motion: reduce)').matches,isolate=false,currentState='daily',loaded=false;
 let renderer,composer,controls,camera,scene,atlas,fullBounds,focusTween=null;
+let explosion,assembledView=null;
 const meshes=new Map(),wireOverlays=[],labels=[],clock=new THREE.Clock();
 let heartPhase=0,breathPhase=0,elapsed=0;
 
@@ -67,6 +69,7 @@ function updateVisibility(){
  if(!isolate&&!meshes.get(selected)?.visible){const alternative=[...meshes].find(([id,m])=>id!=='body'&&m.visible);if(alternative){selected=alternative[0];describe();}else{selected='';$('organ-name').textContent='选择身体系统';$('organ-en').textContent='EXPLORE ANATOMY';$('description').textContent='开启左侧的身体系统，或从结构列表选择一个器官。';$('selection-label').textContent='选择一个身体系统';$('organ-picker').selectedIndex=-1;}}
  $('focus').disabled=!selected;$('isolate').disabled=!selected;
  labels.forEach(l=>l.el.hidden=!meshes.get(l.id)?.visible||isolate);
+ if(explosion?.active){explosion.applyFilters();$('focus').disabled=true;$('isolate').disabled=true;labels.forEach(l=>l.el.hidden=true);}
 }
 function fit(bounds,direction='front',instant=false){
  const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());
@@ -107,7 +110,7 @@ function addLabels(){
 function resize(){
  if(!renderer)return;const host=$('canvas-host'),w=host.clientWidth,h=host.clientHeight;if(!w||!h)return; // Hidden or unlaid-out host would create zero-size render targets.
  camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);composer.setSize(w,h);
- if(loaded)fit(fullBounds,'front',true);
+ if(loaded)fit(explosion?.active?explosion.bounds:fullBounds,'front',true);
 }
 async function init(){
  try{
@@ -125,11 +128,15 @@ async function init(){
  if(!meshes.has('body')||!meshes.has('heart'))throw new Error('模型缺少必要的身体或心脏结构');
  fullBounds=new THREE.Box3().setFromObject(meshes.get('body'));
  addFloor();addLabels();loaded=true;updateVisibility();fit(fullBounds,'front',true);
+ explosion=new AnatomicalExplosion({scene,systems:()=>new Set([...enabled,...(Number($('opacity').value)<100?['shell']:[])]),onEnter:()=>{
+  assembledView={position:camera.position.clone(),target:controls.target.clone()};isolate=false;setPlaying(false);atlas.visible=false;$('tooltip').hidden=true;$('organ-picker').disabled=true;$('focus').disabled=true;$('isolate').disabled=true;labels.forEach(l=>l.el.hidden=true);fit(explosion.bounds);
+ },onExit:()=>{atlas.visible=true;$('organ-picker').disabled=false;updateVisibility();if(assembledView){focusTween={from:camera.position.clone(),to:assembledView.position,targetFrom:controls.target.clone(),target:assembledView.target,start:performance.now()};}describe();},onChange:()=>syncExplosionUI()});
+ $('explode').disabled=false;
  $('organ-picker').innerHTML=[...meshes].filter(([id])=>id!=='body').map(([id,m])=>`<option value="${id}">${m.userData.label}</option>`).join('');
  $('loader').hidden=true;describe();$('asset-note').textContent=`Blender 精细解剖模型 · ${meshes.size-1} 组可选结构`;
  $('opacity').dispatchEvent(new Event('input'));
  const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();let down={x:0,y:0};
- function pick(e){const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,camera);return raycaster.intersectObjects([...meshes.values()].filter(m=>m.visible&&m.userData.id!=='body'),false)[0];}
+ function pick(e){if(explosion?.active)return;const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,camera);return raycaster.intersectObjects([...meshes.values()].filter(m=>m.visible&&m.userData.id!=='body'),false)[0];}
  renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};});
  renderer.domElement.addEventListener('pointerup',e=>{if(Math.hypot(e.clientX-down.x,e.clientY-down.y)<6){const hit=pick(e);if(hit)choose(hit.object.userData.id);}});
  renderer.domElement.addEventListener('pointermove',e=>{if(e.buttons){$('tooltip').hidden=true;return;}const hit=pick(e);$('tooltip').hidden=!hit;renderer.domElement.style.cursor=hit?'pointer':'grab';if(hit){const rect=renderer.domElement.getBoundingClientRect();$('tooltip').textContent=hit.object.userData.label;$('tooltip').style.left=`${Math.min(e.clientX-rect.left+14,rect.width-150)}px`;$('tooltip').style.top=`${e.clientY-rect.top+12}px`;}});
@@ -139,9 +146,9 @@ async function init(){
  }catch(error){console.error(error);$('loader').innerHTML='<strong>模型暂时无法载入</strong><span>请确认通过本地服务打开，并重新加载。</span><button class="secondary" id="retry">重新加载</button>';$('retry').onclick=()=>location.reload();}
 }
 function animate(){
- requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.06);
- if(playing){minute=(minute+dt*12)%1440;syncTime();}
- if(motion){elapsed+=dt;heartPhase+=dt*states[currentState].heart/60*Math.PI*2;breathPhase+=dt*states[currentState].breath/60*Math.PI*2;}
+ requestAnimationFrame(animate);const rawDt=clock.getDelta(),dt=Math.min(rawDt,.06);explosion?.update(performance.now());
+ if(playing){minute=(minute+Math.min(rawDt,1)*12)%1440;syncTime();}
+ if(motion&&!explosion?.active){elapsed+=dt;heartPhase+=dt*states[currentState].heart/60*Math.PI*2;breathPhase+=dt*states[currentState].breath/60*Math.PI*2;}
  for(const [id,m] of meshes){
   if(id==='body')continue;
   const heartbeat=Math.pow(Math.max(0,Math.sin(heartPhase)),4);
@@ -155,17 +162,26 @@ function animate(){
  if(focusTween){const p=Math.min(1,(performance.now()-focusTween.start)/700),s=1-Math.pow(1-p,3);camera.position.lerpVectors(focusTween.from,focusTween.to,s);controls.target.lerpVectors(focusTween.targetFrom,focusTween.target,s);if(p===1)focusTween=null;}
  controls.update();
  const host=$('canvas-host'),rect={w:host.clientWidth,h:host.clientHeight};
- for(const l of labels){const m=meshes.get(l.id);if(!m.visible||isolate){l.el.hidden=true;continue;}const center=m.localToWorld(l.anchor.clone()).project(camera);const x=(center.x*.5+.5)*rect.w,y=(-center.y*.5+.5)*rect.h;l.el.hidden=center.z>1||x<40||x>rect.w-40||y<95||y>rect.h-85;if(!l.el.hidden){l.el.style.left=`${x+l.side*70}px`;l.el.style.top=`${y}px`;l.el.classList.toggle('selected',selected===l.id);}}
+ for(const l of labels){const m=meshes.get(l.id);if(!m.visible||isolate||explosion?.active){l.el.hidden=true;continue;}const center=m.localToWorld(l.anchor.clone()).project(camera);const x=(center.x*.5+.5)*rect.w,y=(-center.y*.5+.5)*rect.h;l.el.hidden=center.z>1||x<40||x>rect.w-40||y<95||y>rect.h-85;if(!l.el.hidden){l.el.style.left=`${x+l.side*70}px`;l.el.style.top=`${y}px`;l.el.classList.toggle('selected',selected===l.id);}}
  composer.render();
 }
 systemUI();syncTime();
+function syncExplosionUI(){
+ if(!explosion)return;const s=explosion.status;
+ $('explode').disabled=s.loading;$('explode').setAttribute('aria-pressed',String(s.active));$('explode').textContent=s.loading?'正在载入原始部件…':s.active&&s.target>0?'重新组合人体':'展开解剖部件';
+ $('explode-options').hidden=!s.active;$('explode-amount').value=Math.round(s.amount*100);$('explode-value').textContent=`${Math.round(s.amount*100)}%`;
+ $('explode-status').textContent=s.loading?'首次载入精细部件，稍候即可展开':s.active?`${s.visible.toLocaleString()} / ${s.total.toLocaleString()} 部件 · 可旋转与筛选系统`:s.ready?`${s.total.toLocaleString()} 个原始部件 · 已组合归位`:'按原始解剖部件展开，再组合归位';
+ $('selection-label').textContent=s.active?'部件展开 · 组合后可点选器官':meshes.get(selected)?.userData.label||'选择身体系统';
+}
+$('explode').onclick=async()=>{try{await explosion?.toggle();}catch(error){$('explode-status').textContent=error.message;$('explode').textContent='重试加载部件';}};
+$('explode-amount').oninput=e=>explosion?.setAmount(Number(e.target.value)/100,true);
 document.querySelectorAll('[data-event]').forEach(b=>b.onclick=()=>{minute=states[b.dataset.event].time;syncTime();});
 $('play').onclick=()=>setPlaying(!playing);$('time').oninput=e=>{minute=Number(e.target.value);syncTime();};
-$('opacity').oninput=e=>{const v=Number(e.target.value);$('opacity-value').textContent=`${v}%`;const body=meshes.get('body');if(body){body.material.uniforms.alpha.value=(1-v/100)*2;body.visible=!isolate&&v<100;}};
+$('opacity').oninput=e=>{const v=Number(e.target.value);$('opacity-value').textContent=`${v}%`;const body=meshes.get('body');if(body){body.material.uniforms.alpha.value=(1-v/100)*2;body.visible=!isolate&&v<100;}if(explosion?.active)explosion.applyFilters();};
 $('organ-picker').onchange=e=>choose(e.target.value);
 $('focus').onclick=()=>{if(loaded)fit(organBounds());};$('isolate').onclick=()=>{if(!loaded)return;isolate=!isolate;updateVisibility();fit(isolate?organBounds():fullBounds);};
-$('reset').onclick=()=>{if(!loaded)return;isolate=false;updateVisibility();fit(fullBounds);};
-document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(loaded)fit(isolate?organBounds():fullBounds,b.dataset.view);});
+$('reset').onclick=()=>{if(!loaded)return;if(explosion?.active||explosion?.loading){assembledView=null;explosion.cancel();fit(fullBounds);return;}isolate=false;updateVisibility();fit(fullBounds);};
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(loaded)fit(explosion?.active?explosion.bounds:isolate?organBounds():fullBounds,b.dataset.view);});
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));$('description').setAttribute('aria-labelledby',b.id);describe();});
 document.querySelectorAll('[data-tab]').forEach((b,i)=>b.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const tabs=[...document.querySelectorAll('[data-tab]')],next=e.key==='Home'?0:e.key==='End'?2:(i+(e.key==='ArrowRight'?1:2))%3;tabs[next].focus();tabs[next].click();}}));
 function syncMotion(){$('motion').textContent=motion?'暂停器官动画':'播放器官动画';$('motion').setAttribute('aria-pressed',String(motion));}
@@ -173,5 +189,5 @@ $('motion').onclick=()=>{motion=!motion;syncMotion();};syncMotion();
 $('credits-open').onclick=()=>$('credits').showModal();$('credits-close').onclick=()=>$('credits').close();
 document.addEventListener('visibilitychange',()=>{clock.getDelta();});
 // Read-only diagnostic state used by browser smoke checks.
-window.atlasStatus=()=>({loaded,selected,minute,state:currentState,playing,motion,isolate,visible:[...meshes].filter(([,m])=>m.visible).map(([id])=>id),meshCount:meshes.size,camera:camera?.position.toArray(),triangles:renderer?.info.render.triangles});
+window.atlasStatus=()=>({loaded,selected,minute,state:currentState,playing,motion,isolate,explosion:explosion?.status,visible:[...meshes].filter(([,m])=>m.visible).map(([id])=>id),meshCount:meshes.size,camera:camera?.position.toArray(),triangles:renderer?.info.render.triangles});
 init();
