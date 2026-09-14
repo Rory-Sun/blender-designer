@@ -4,6 +4,10 @@
 
 ## 打开体验
 
+在线访问：[人体 · 一日 — 交互解剖实验室](https://rory-sun.github.io/blender-designer/anatomy/)。无需启动本地服务；首次加载模型、首次展开部件时需要下载较大的模型资源，请稍候。
+
+### 本地预览
+
 在仓库根目录运行：
 
 ```powershell

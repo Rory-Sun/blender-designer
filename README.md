@@ -41,6 +41,10 @@ npm run build --prefix web
 
 ## 人体 · 一日
 
+在线体验：[人体 · 一日](https://rory-sun.github.io/blender-designer/anatomy/)。支持真实解剖部件展开、重新组合和系统筛选。
+
+乡村场景：[溪畔秋日](https://rory-sun.github.io/blender-designer/)。GitHub Pages 会在 `main` 更新后自动部署 `web/`。
+
 同一仓库内的第二个交互样机：暗色数字人体解剖页面，位于 `anatomy/` 与 `web/anatomy/`。解剖网格来自 Z-Anatomy / BodyParts3D，在本机 Blender 中整理并导出，网页复用仓库已有的 Three.js 与 esbuild。
 
 ```sh
