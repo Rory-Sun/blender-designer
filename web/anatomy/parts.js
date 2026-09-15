@@ -18,7 +18,7 @@ export class AnatomicalExplosion {
   const p=this.parts.find(p=>p.name===name);if(!p)return;
   this.clearSelection();const source=p.geometry,chosen=p.indices;
   const g=new THREE.BufferGeometry();g.setAttribute('position',source.getAttribute('position'));g.setAttribute('normal',source.getAttribute('normal'));g.setIndex(chosen);
-  this.highlight=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:'#bc984e',emissive:'#211800',emissiveIntensity:.12,roughness:.65,metalness:.08,depthTest:false,side:THREE.DoubleSide}));this.highlight.renderOrder=10;this.root.add(this.highlight);this.selectedPart=p;for(const b of this.batches){b.mesh.material.transparent=true;b.mesh.material.opacity=.015;b.mesh.material.depthWrite=false;}this.highlight.position.copy(p.offset).multiplyScalar(this.amount);
+  this.highlight=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:'#bc984e',emissive:'#211800',emissiveIntensity:.12,roughness:.65,metalness:.08,depthTest:true,transparent:true,opacity:1,side:THREE.DoubleSide}));this.highlight.renderOrder=10;this.highlight.onBeforeRender=renderer=>renderer.clearDepth();this.root.add(this.highlight);this.selectedPart=p;for(const b of this.batches){b.mesh.material.transparent=true;b.mesh.material.opacity=.015;b.mesh.material.depthWrite=false;}this.highlight.position.copy(p.offset).multiplyScalar(this.amount);
   return new THREE.Box3(new THREE.Vector3(...p.bounds[0]),new THREE.Vector3(...p.bounds[1])).translate(p.offset.clone().multiplyScalar(this.amount));
  }
  pickPart(raycaster){
