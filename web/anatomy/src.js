@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { download } from './download.js';
 import { AnatomicalExplosion } from './parts.js';
 
 const $=id=>document.getElementById(id);
@@ -123,7 +124,9 @@ async function init(){
  // Composer default target has no MSAA; thin vessels and bone edges alias without a multisampled target.
  composer=new EffectComposer(renderer,new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,samples:4}));composer.addPass(new RenderPass(scene,camera));composer.addPass(new UnrealBloomPass(new THREE.Vector2(800,800),.22,.5,.72));composer.addPass(new OutputPass());
  resize();new ResizeObserver(resize).observe($('canvas-host'));
- const gltf=await new GLTFLoader().loadAsync('assets/human-atlas.glb',e=>{$('loading-progress').textContent=e.total?`${Math.round(e.loaded/e.total*100)}% · 加载精细网格`:`已读取 ${(e.loaded/1048576).toFixed(1)} MB`;});
+ const modelBuffer=await download('assets/human-atlas.glb',(n,total)=>{$('loading-progress').textContent=total?`${Math.round(n/total*100)}% · ${(n/1048576).toFixed(1)} / ${(total/1048576).toFixed(1)} MB`:`已读取 ${(n/1048576).toFixed(1)} MB`;});
+ $('loading-progress').textContent='下载完成，正在准备三维模型…';
+ const gltf=await new GLTFLoader().parseAsync(modelBuffer,new URL('assets/',location.href).href);
  atlas=gltf.scene;scene.add(atlas);atlas.traverse(o=>{if(o.isMesh)configureMesh(o);});
  if(!meshes.has('body')||!meshes.has('heart'))throw new Error('模型缺少必要的身体或心脏结构');
  fullBounds=new THREE.Box3().setFromObject(meshes.get('body'));
@@ -136,14 +139,14 @@ async function init(){
  $('loader').hidden=true;describe();$('asset-note').textContent=`Blender 精细解剖模型 · ${meshes.size-1} 组可选结构`;
  $('opacity').dispatchEvent(new Event('input'));
  const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();let down={x:0,y:0};
- function pick(e){if(explosion?.active)return;const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,camera);return raycaster.intersectObjects([...meshes.values()].filter(m=>m.visible&&m.userData.id!=='body'),false)[0];}
+ function pick(e){const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,camera);if(explosion?.active)return explosion.pickPart(raycaster);return raycaster.intersectObjects([...meshes.values()].filter(m=>m.visible&&m.userData.id!=='body'),false)[0];}
  renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};});
- renderer.domElement.addEventListener('pointerup',e=>{if(Math.hypot(e.clientX-down.x,e.clientY-down.y)<6){const hit=pick(e);if(hit)choose(hit.object.userData.id);}});
- renderer.domElement.addEventListener('pointermove',e=>{if(e.buttons){$('tooltip').hidden=true;return;}const hit=pick(e);$('tooltip').hidden=!hit;renderer.domElement.style.cursor=hit?'pointer':'grab';if(hit){const rect=renderer.domElement.getBoundingClientRect();$('tooltip').textContent=hit.object.userData.label;$('tooltip').style.left=`${Math.min(e.clientX-rect.left+14,rect.width-150)}px`;$('tooltip').style.top=`${e.clientY-rect.top+12}px`;}});
+ renderer.domElement.addEventListener('pointerup',e=>{if(Math.hypot(e.clientX-down.x,e.clientY-down.y)<6){const hit=pick(e);if(hit){if(hit.name)selectNamedPart(hit.name,false);else choose(hit.object.userData.id);}}});
+ renderer.domElement.addEventListener('pointermove',e=>{if(e.buttons){$('tooltip').hidden=true;return;}if(explosion?.active){$('tooltip').hidden=true;return;}const hit=pick(e);$('tooltip').hidden=!hit;renderer.domElement.style.cursor=hit?'pointer':'grab';if(hit){const rect=renderer.domElement.getBoundingClientRect();$('tooltip').textContent=hit.object.userData.label;$('tooltip').style.left=`${Math.min(e.clientX-rect.left+14,rect.width-150)}px`;$('tooltip').style.top=`${e.clientY-rect.top+12}px`;}});
  renderer.domElement.addEventListener('pointerleave',()=>$('tooltip').hidden=true);
  renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();$('loader').hidden=false;$('loader').innerHTML='<strong>三维显示已暂停</strong><span>请刷新页面重新载入模型。</span>';});
  animate();
- }catch(error){console.error(error);$('loader').innerHTML='<strong>模型暂时无法载入</strong><span>请确认通过本地服务打开，并重新加载。</span><button class="secondary" id="retry">重新加载</button>';$('retry').onclick=()=>location.reload();}
+ }catch(error){console.error(error);$('loader').innerHTML='<strong>模型暂时无法载入</strong><span>请检查网络连接后重试；本地预览需启动 HTTP 服务。</span><button class="secondary" id="retry">重新加载</button>';$('retry').onclick=()=>location.reload();}
 }
 function animate(){
  requestAnimationFrame(animate);const rawDt=clock.getDelta(),dt=Math.min(rawDt,.06);explosion?.update(performance.now());
@@ -168,10 +171,12 @@ function animate(){
 systemUI();syncTime();
 function syncExplosionUI(){
  if(!explosion)return;const s=explosion.status;
+ const p=explosion.selectedPart;document.querySelectorAll('[data-tab]').forEach(b=>b.disabled=!!p);
+ if(p){$('organ-name').textContent='原始解剖部件';$('organ-en').textContent=p.name;$('description').textContent=`${systems.find(s=>s[0]===p.system)?.[1]||'人体外壳'} · 当前部件以浅金色高亮，其他结构淡化。名称来自 Z-Anatomy 原始目录；重新组合后返回器官概述。`;}else if($('organ-name').textContent==='原始解剖部件')describe();
  $('explode').disabled=s.loading;$('explode').setAttribute('aria-pressed',String(s.active));$('explode').textContent=s.loading?'正在载入原始部件…':s.active&&s.target>0?'重新组合人体':'展开解剖部件';
  $('explode-options').hidden=!s.active;$('explode-amount').value=Math.round(s.amount*100);$('explode-value').textContent=`${Math.round(s.amount*100)}%`;
- $('explode-status').textContent=s.loading?'首次载入精细部件，稍候即可展开':s.active?`${s.visible.toLocaleString()} / ${s.total.toLocaleString()} 部件 · 可旋转与筛选系统`:s.ready?`${s.total.toLocaleString()} 个原始部件 · 已组合归位`:'按原始解剖部件展开，再组合归位';
- $('selection-label').textContent=s.active?'部件展开 · 组合后可点选器官':meshes.get(selected)?.userData.label||'选择身体系统';
+ $('explode-status').textContent=s.loading?`正在下载部件 ${(s.downloaded/1048576).toFixed(1)} / ${(s.bytes/1048576).toFixed(1)} MB${s.bytes?' · '+Math.round(s.downloaded/s.bytes*100)+'%':''}`:s.active?`${s.visible.toLocaleString()} / ${s.total.toLocaleString()} 部件 · 可旋转与筛选系统`:s.ready?`${s.total.toLocaleString()} 个原始部件 · 已组合归位`:'按原始解剖部件展开，再组合归位';
+ $('selection-label').textContent=s.active?(s.selectedPart||'部件展开 · 点击查看部件名称'):meshes.get(selected)?.userData.label||'选择身体系统';
 }
 $('explode').onclick=async()=>{try{await explosion?.toggle();}catch(error){$('explode-status').textContent=error.message;$('explode').textContent='重试加载部件';}};
 $('explode-amount').oninput=e=>explosion?.setAmount(Number(e.target.value)/100,true);
@@ -191,3 +196,29 @@ document.addEventListener('visibilitychange',()=>{clock.getDelta();});
 // Read-only diagnostic state used by browser smoke checks.
 window.atlasStatus=()=>({loaded,selected,minute,state:currentState,playing,motion,isolate,explosion:explosion?.status,visible:[...meshes].filter(([,m])=>m.visible).map(([id])=>id),meshCount:meshes.size,camera:camera?.position.toArray(),triangles:renderer?.info.render.triangles});
 init();
+
+const aliases={'肾':'kidney','股骨':'femur','肋骨':'rib','心脏':'heart','肺':'lung','肝':'liver','胃':'stomach','脑':'brain','肌肉':'muscle','动脉':'artery','静脉':'vein','神经':'nerve','脊椎':'vertebra','骨盆':'pelvis','胫骨':'tibia','肱骨':'humerus'};
+let searchVersion=0,selectionVersion=0;
+async function searchParts(){
+ const version=++searchVersion,q=$('part-query').value.trim().toLowerCase();$('part-results').replaceChildren();$('part-retry').hidden=true;$('part-retry').onclick=searchParts;
+ if(!q){$('part-message').textContent='支持英文名称与常见中文关键词';return;}
+ if(!explosion){$('part-message').textContent='请等待人体模型加载完成后搜索';return;}
+ $('part-message').textContent='正在读取部件目录…';
+ try{const data=await explosion.catalog();if(version!==searchVersion)return;const term=aliases[q]||q;
+ const results=data.groups.flatMap(g=>g.parts.map(p=>({...p,system:g.system}))).filter(p=>p.name.toLowerCase().includes(term)).sort((a,b)=>Number(b.name.toLowerCase().startsWith(term))-Number(a.name.toLowerCase().startsWith(term))||a.name.localeCompare(b.name));
+ $('part-message').textContent=results.length?`找到 ${results.length} 个部件${results.length>40?'，显示前 40 个，请细化关键词':''}`:'没有匹配部件，请尝试英文名称或其他关键词';
+ for(const p of results.slice(0,40)){const b=document.createElement('button');b.className='secondary';b.textContent=p.name;b.title=systems.find(s=>s[0]===p.system)?.[1]||'外壳';b.onclick=()=>selectNamedPart(p.name);$('part-results').append(b);}
+ }catch(e){if(version!==searchVersion)return;$('part-message').textContent=e.message;$('part-retry').hidden=false;}
+}
+async function selectNamedPart(name,focus=true){
+ const version=++selectionVersion;if(!explosion)return;
+ $('part-message').textContent='正在准备所选部件…';
+ try{await explosion.load();if(version!==selectionVersion)return;const p=explosion.parts.find(p=>p.name===name);if(!p)return;
+ enabled.add(p.system);if(p.system==='shell'){$('opacity').value=92;$('opacity').oninput({target:$('opacity')});}systemUI();updateVisibility();
+ explosion.setAmount(explosion.active?Math.max(.05,explosion.amount):.35,true);
+ const box=explosion.selectPart(name);if(focus&&box)fit(box.clone().expandByScalar(.06));syncExplosionUI();$('part-message').textContent=`已高亮：${name}`;
+ }catch(e){$('part-message').textContent=e.message;$('part-retry').hidden=false;$('part-retry').onclick=()=>selectNamedPart(name);}
+}
+$('part-query').oninput=()=>{selectionVersion++;searchParts();};
+$('part-retry').onclick=searchParts;
+$('reset').addEventListener('click',()=>{selectionVersion++;});
