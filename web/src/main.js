@@ -16,11 +16,12 @@ import {createHabitat} from './habitat.js';
 import {createNatureAssets,prefetchNature} from './nature-assets.js';
 import {createAutumn} from './autumn.js';
 import {lateTexture,startLateLoads} from './late.js';
+import {createNight} from './night.js';
 
 const $=id=>document.getElementById(id),canvas=$('world'),stage=$('stage'),params=new URLSearchParams(location.search),mobile=innerWidth<720;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const state={ready:false,selected:'overview',light:'sunset',motion:!reduced.matches,audio:false,frames:0,fps:0,error:null,quality:mobile?'balanced':'high',is3D:true};
-let natureAssets,autumn;
+let natureAssets,autumn,night;
 let composer,renderer,controls,camera,scene,creek,animals,village,nature,sun,hemi,sky,environmentTarget,pmrem,transition=null,lightTransition=null,last=0,elapsed=0,lastRender=0,raf=0,disposed=false;
 const time={value:0},wind={value:.7},clock={frames:0,time:0},pickables=[],raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),v3=new THREE.Vector3(),audio=new NatureAudio();
 const presets={
@@ -30,9 +31,14 @@ const presets={
  geese:{position:[-1.3,1.15,2.6],target:[2.0,-.15,-1.2]},
  village:{position:[2.5,2.9,-15.8],target:[6.8,2.25,-24.3]}
 };
-const details={overview:['溪畔秋日','拖动环绕 · 滚轮拉近 · 点击探索'],bridge:['溪上的石桥','石板上的苔痕，记录着日复一日的水声。'],rice:['风经过稻田','稻穗微微俯身，阳光落在叶尖。'],geese:['溪里的白鹅','三只白鹅顺着溪水慢慢地游，东张西望，不时把头扎进水里找吃的。'],village:['山脚的农舍','灰瓦、土墙与树影，是山村熟悉的颜色。']};
+const details={overview:['溪畔秋日','拖动环绕 · 滚轮拉近 · 点击探索'],bridge:['溪上的石桥','石板上的苔痕，记录着日复一日的水声。'],rice:['风经过稻田','稻穗微微俯身，阳光落在叶尖。'],geese:['溪里的白鹅','三只白鹅顺着溪水慢慢地游，不时把头扎进水里找吃的。点一下水面，它们会游过来看看。'],village:['山脚的农舍','灰瓦、土墙与树影，是山村熟悉的颜色。点一下溪东收割过的田，撒把谷子喂鸡。']};
 const hotspotDefs=[{id:'bridge',label:'石桥',pos:new THREE.Vector3(2.6,1.25,-5)},{id:'geese',label:'白鹅',pos:new THREE.Vector3(2,.6,-1.4)},{id:'village',label:'农舍',pos:new THREE.Vector3(5.3,3.55,-22.2)}];
-const modes={sunset:{label:'暖夕',sun:0xffb86b,sky:0xcdb995,energy:3.6,hemi:.78,elevation:13,azimuth:258,exposure:.86,fog:.0085},day:{label:'晴日',sun:0xfff0d2,sky:0xbcd3dc,energy:3.3,hemi:.8,elevation:44,azimuth:330,exposure:.8,fog:.008},mist:{label:'晨雾',sun:0xf6e4bd,sky:0xc9cfc8,energy:2.0,hemi:.85,elevation:18,azimuth:300,exposure:.85,fog:.016}};
+const modes={sunset:{label:'暖夕',sun:0xffb86b,sky:0xcdb995,energy:3.6,hemi:.78,elevation:13,azimuth:258,exposure:.86,fog:.0085},day:{label:'晴日',sun:0xfff0d2,sky:0xbcd3dc,energy:3.3,hemi:.8,elevation:44,azimuth:330,exposure:.8,fog:.008},mist:{label:'晨雾',sun:0xf6e4bd,sky:0xc9cfc8,energy:2.0,hemi:.85,elevation:18,azimuth:300,exposure:.85,fog:.016},
+ night:{label:'入夜',sun:0x8fa8dc,sky:0x1c2738,energy:1.25,hemi:.42,elevation:38,azimuth:115,exposure:1.3,fog:.012,skyElevation:-10,skyAzimuth:250,dusk:1,duration:8000}};
+// the sky's own sun sets in the west at night while the light (now moonlight) comes from the east
+for(const m of Object.values(modes)){m.dusk??=0;m.skyElevation??=m.elevation;m.skyAzimuth??=m.azimuth;m.duration??=1600;}
+// where the moon hangs in the sky: ahead and to the right of the opening view, above the far hills
+const MOON=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-15),THREE.MathUtils.degToRad(160));
 const currentLight={...modes.sunset,sun:new THREE.Color(modes.sunset.sun),sky:new THREE.Color(modes.sunset.sky)};
 function progress(value,label){const n=Math.max(Number($('progress').dataset.value||0),value);$('progress').dataset.value=n;$('progress').style.width=n+'%';$('loading-label').textContent=label;}
 function textureSet(loader,prefix){return loader.loadAsync(`./assets/${prefix}-color.webp`).then(map=>[map,lateTexture(`./assets/${prefix}-normal.webp`,'normal'),lateTexture(`./assets/${prefix}-rough.webp`,'white')]);}
@@ -55,7 +61,8 @@ function setEnvironment(){if(!pmrem)return;const env=new THREE.Scene();env.add(s
 function lighting(force=false){
  const m=currentLight,phi=THREE.MathUtils.degToRad(90-m.elevation),theta=THREE.MathUtils.degToRad(m.azimuth),direction=new THREE.Vector3().setFromSphericalCoords(1,phi,theta);
  sun.position.copy(direction).multiplyScalar(70).add(new THREE.Vector3(0,0,-8));sun.color.copy(m.sun);sun.intensity=m.energy;hemi.intensity=m.hemi;scene.fog.color.copy(m.sky);scene.fog.density=m.fog;renderer.setClearColor(m.sky);renderer.toneMappingExposure=m.exposure;
- sky.material.uniforms.sunPosition.value.copy(direction);sky.material.uniforms.turbidity.value=2.6;sky.material.uniforms.rayleigh.value=1.2;
+ const skyPhi=THREE.MathUtils.degToRad(90-m.skyElevation),skyTheta=THREE.MathUtils.degToRad(m.skyAzimuth);sky.material.uniforms.sunPosition.value.setFromSphericalCoords(1,skyPhi,skyTheta);
+ if(village)village.setDusk(m.dusk);audio.setDusk(m.dusk);if(autumn)autumn.setDusk(m.dusk);if(night)night.setDusk(m.dusk,MOON);sky.material.uniforms.turbidity.value=2.6;sky.material.uniforms.rayleigh.value=1.2;
  // in mist there is no blue sky to see: the background is the mist itself, so fogged hills never end in a hard band
  sky.visible=state.light!=='mist';
  if(creek){creek.mesh.material.uniforms.sunDirection.value.copy(direction);creek.mesh.material.uniforms.sunColor.value.copy(m.sun);}
@@ -77,10 +84,11 @@ function setupInteraction(){
  let down=null,hoverAt=0;
  function intersects(e){const rect=canvas.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,camera);return raycaster.intersectObjects(pickables,true);}
  canvas.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};});
- canvas.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>6){down=null;return;}down=null;if(!state.ready)return;const hit=intersects(e)[0];if(!hit)return;let region=hit.object.userData.region;for(let o=hit.object;!region&&o.parent;o=o.parent)region=o.parent.userData.region;if(region==='water'){creek.ripple(hit.point,elapsed);audio.plop();toast('水面荡开了涟漪');announce('溪水泛起涟漪');}else if(region==='bridge'||region==='village'||region==='geese'||region==='rice')focus(region);});
+ canvas.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>6){down=null;return;}down=null;if(!state.ready)return;const hit=intersects(e)[0];if(!hit)return;let region=hit.object.userData.region;for(let o=hit.object;!region&&o.parent;o=o.parent)region=o.parent.userData.region;if(region==='water'){creek.ripple(hit.point,elapsed);audio.plop(hit.point);const came=animals?.call(hit.point);if(came&&audio.enabled)setTimeout(()=>audio.honk(),700);toast(came?'白鹅游过来看看':'水面荡开了涟漪');announce(came?'白鹅朝涟漪游过来':'溪水泛起涟漪');}
+  else if(region==='field'&&animals){const n=animals.feed(hit.point);if(n&&audio.enabled){audio.cluck(true);setTimeout(()=>audio.cluck(true),1800);}toast(n?'撒了一把谷子，鸡跑过来了':'撒了一把谷子');announce('在收割过的田里撒了一把谷子');}else if(region==='bridge'||region==='village'||region==='geese'||region==='rice')focus(region);});
  canvas.addEventListener('pointermove',e=>{if(!state.ready||performance.now()-hoverAt<120)return;hoverAt=performance.now();canvas.style.cursor=intersects(e).length?'pointer':'grab';});
  controls.addEventListener('start',()=>{transition=null;document.body.classList.add('interacting');});controls.addEventListener('end',()=>document.body.classList.remove('interacting'));
- $('lighting').addEventListener('click',()=>{const keys=['sunset','day','mist'];setLight(keys[(keys.indexOf(state.light)+1)%keys.length]);});
+ $('lighting').addEventListener('click',()=>{const keys=['mist','day','sunset','night'];setLight(keys[(keys.indexOf(state.light)+1)%keys.length]);});
  $('motion').addEventListener('click',()=>setMotion(!state.motion));
  $('sound').addEventListener('click',async()=>{try{state.audio=await audio.toggle();$('sound').setAttribute('aria-pressed',String(state.audio));$('sound').setAttribute('aria-label',state.audio?'关闭自然声音':'开启自然声音');$('sound').classList.toggle('on',state.audio);toast(state.audio?'听见溪流与鸟鸣':'自然声音已关闭');}catch{toast('当前浏览器暂不支持声音');}});
  $('fullscreen').addEventListener('click',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch{document.body.classList.toggle('immersive');}syncFullscreen();});
@@ -93,9 +101,9 @@ function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camer
 function animate(now){
  raf=requestAnimationFrame(animate);if(disposed||document.hidden)return;if(now-lastRender<1000/30)return;const dt=last?Math.min((now-last)/1000,.08):0;last=now;lastRender=now;if(state.motion)elapsed+=dt;time.value=elapsed;
  if(transition){const t=Math.min(1,(now-transition.start)/1500),e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;camera.position.lerpVectors(transition.from,transition.to,e);controls.target.lerpVectors(transition.targetFrom,transition.targetTo,e);if(t===1)transition=null;}
- if(lightTransition){const t=Math.min(1,(now-lightTransition.start)/1600),e=t*t*(3-2*t),f=lightTransition.from,to=lightTransition.to;for(const k of ['energy','hemi','elevation','azimuth','exposure','fog'])currentLight[k]=THREE.MathUtils.lerp(f[k],to[k],e);currentLight.sun.lerpColors(f.sun,new THREE.Color(to.sun),e);currentLight.sky.lerpColors(f.sky,new THREE.Color(to.sky),e);lighting(t===1);if(t===1)lightTransition=null;}
+ if(lightTransition){const t=Math.min(1,(now-lightTransition.start)/lightTransition.to.duration),e=t*t*(3-2*t),f=lightTransition.from,to=lightTransition.to;for(const k of ['energy','hemi','elevation','azimuth','exposure','fog','dusk','skyElevation','skyAzimuth'])currentLight[k]=THREE.MathUtils.lerp(f[k],to[k],e);currentLight.sun.lerpColors(f.sun,new THREE.Color(to.sun),e);currentLight.sky.lerpColors(f.sky,new THREE.Color(to.sky),e);lighting(t===1);if(t===1)lightTransition=null;}
  controls.update(dt);controls.target.y=THREE.MathUtils.clamp(controls.target.y,.45,12);camera.position.y=Math.max(.7,camera.position.y);
- if(creek)creek.update(elapsed);if(autumn)autumn.update(elapsed);if(animals)animals.update(elapsed);
+ if(creek)creek.update(elapsed);if(night)night.update(elapsed);audio.setListener(camera);if(autumn)autumn.update(elapsed);if(animals)animals.update(elapsed);
  updateHotspots();if(composer)composer.render(dt);else renderer.render(scene,camera);state.frames++;clock.frames++;clock.time+=dt;if(clock.time>2){state.fps=Math.round(clock.frames/clock.time);clock.time=0;clock.frames=0;}
 }
 // Film finish on desktop: a soft highlight bloom for the low sun on water and backlit leaves, then tone
@@ -139,8 +147,13 @@ async function init(){
   nature=await createVegetation({scene,materials,leafTexture:leaf,time,wind,mobile});mark('vegetation');
   village=createVillage(scene,materials);pickables.push(village.group);mark('village');
   autumn=createAutumn({scene,materials,land:land.scene,village,leafTexture:leaf,time,wind,mobile});pickables.push(autumn.bridge);mark('autumn');
-  animals=createAnimals({scene,groundAt:autumn.groundAt,mobile});pickables.push(animals.geeseGroup);mark('animals');
+  animals=createAnimals({scene,groundAt:autumn.groundAt,mobile});pickables.push(animals.geeseGroup);
+  const treeSpots=[[-12,9],[-11,-3],[11,4],[12,-14],[-19,-15],[20,-22],[22,13],[8.4,-21.3]];
+  audio.setScene({river,...animals.voices,treeSpot:()=>{const t=treeSpots[Math.floor(Math.random()*treeSpots.length)];return [t[0],4.5,t[1]];}});mark('animals');
+  night=createNight(scene);
   lighting();const direction=sun.position.clone().sub(sun.target.position).normalize();creek=createCreek(scene,normal,direction,mobile);mark('creek');pickables.push(creek.mesh);
+  // the harvested field east of the creek: clicking it scatters grain for the chickens
+  const fieldProxy=new THREE.Mesh(new THREE.BoxGeometry(11.4,.8,16.5),new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false}));fieldProxy.position.set(15.3,.25,-10.75);fieldProxy.userData.region='field';scene.add(fieldProxy);pickables.push(fieldProxy);
   const riceProxy=new THREE.Mesh(new THREE.BoxGeometry(18,1.0,18),new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false}));riceProxy.position.set(-9,.76,-17);riceProxy.userData.region='rice';scene.add(riceProxy);pickables.push(riceProxy);
   resize();setEnvironment();setupComposer();setupInteraction();setMotion(state.motion);mark('env+composer');
   progress(92,'风景即将展开');// Precompile for the targets the scene is really drawn into. Programs depend on the render target
@@ -163,6 +176,6 @@ async function init(){
 window.addEventListener('resize',resize);document.addEventListener('visibilitychange',()=>{last=0;if(document.hidden)audio.suspend();else audio.resume();});reduced.addEventListener('change',e=>{if(e.matches)setMotion(false);if(controls)controls.enableDamping=!e.matches;});
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();state.ready=false;toast('画面正在恢复，请稍候');});canvas.addEventListener('webglcontextrestored',()=>location.reload());
 window.addEventListener('pagehide',()=>{disposed=true;cancelAnimationFrame(raf);audio.suspend();});
-window.exhibit=Object.freeze({getState:()=>({...state,camera:camera?.position.toArray(),target:controls?.target.toArray(),ripples:creek?.total||0,nature:nature?.counts,natureAssets:natureAssets?.counts,autumn:autumn?.counts,village:village?.counts,animals:animals?.counts,renderInfo:renderer?{calls:renderer.info.render.calls,triangles:renderer.info.render.triangles}:null}),focus,setLight,setMotion,project:id=>{const h=hotspotDefs.find(h=>h.id===id);if(!h||!camera)return null;const p=h.pos.clone().project(camera);return{x:(p.x*.5+.5)*innerWidth,y:(-p.y*.5+.5)*innerHeight};}});
-if(params.has("debug"))window.__debug={get scene(){return scene;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},THREE};
+window.exhibit=Object.freeze({getState:()=>({...state,camera:camera?.position.toArray(),target:controls?.target.toArray(),ripples:creek?.total||0,nature:nature?.counts,natureAssets:natureAssets?.counts,autumn:autumn?.counts,village:village?.counts,animals:animals?.counts,renderInfo:renderer?{calls:renderer.info.render.calls,triangles:renderer.info.render.triangles}:null}),focus,setLight,setMotion,feed:(x,z)=>animals?.feed(new THREE.Vector3(x,0,z)),callGeese:(x,z)=>animals?.call(new THREE.Vector3(x,0,z)),project:id=>{const h=hotspotDefs.find(h=>h.id===id);if(!h||!camera)return null;const p=h.pos.clone().project(camera);return{x:(p.x*.5+.5)*innerWidth,y:(-p.y*.5+.5)*innerHeight};}});
+if(params.has("debug"))window.__debug={get audio(){return audio;},get scene(){return scene;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},THREE};
 init();

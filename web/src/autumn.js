@@ -267,5 +267,6 @@ export function createAutumn({scene,materials,land,village,leafTexture,time,wind
   // the flock crosses west to east over the far hills, then rests off-screen
   const cycle=(t%70)/70;flock.visible=cycle<.55;const u=cycle/.55;flock.position.set(-75+u*150,19+Math.sin(u*3.1)*3,-62+u*10);
  });
- return {group,bridge:bridgeGroup,counts,groundAt,setViewport(height){smokeUniforms.uScale.value=height;},update(t){for(const f of updates)f(t);}};
+ const dayColor=new THREE.Color(0xd6cfc4),nightColor=new THREE.Color(0x3a3f4a);
+ return {group,bridge:bridgeGroup,counts,groundAt,setViewport(height){smokeUniforms.uScale.value=height;},setDusk(f){smokeUniforms.uColor.value.lerpColors(dayColor,nightColor,f);},update(t){for(const f of updates)f(t);}};
 }

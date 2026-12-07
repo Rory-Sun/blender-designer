@@ -78,9 +78,10 @@ export function createAnimals({scene,groundAt,mobile}){
   const goose=makeGoose(),wake=new THREE.Mesh(new THREE.PlaneGeometry(1.3,1.7).rotateX(-Math.PI/2).translate(0,0,-.55),wakeMaterial());
   wake.renderOrder=3;goose.group.add(wake);wake.position.y=-.051;
   const s=r(.94,1.06);goose.group.scale.setScalar(s);geeseGroup.add(goose.group);
-  geese.push({...goose,wake,theta:-i*.48,yaw:0,speed:0,dabble:0,dabbleTimer:r(5,12)+i*3,dabbleLeft:0,look:0,lookTarget:0,lookTimer:r(1,3),phase:r(0,TAU),first:true});
+  geese.push({...goose,wake,pos:new THREE.Vector3(),theta:-i*.48,yaw:0,speed:0,dabble:0,dabbleTimer:r(5,12)+i*3,dabbleLeft:0,look:0,lookTarget:0,lookTimer:r(1,3),phase:r(0,TAU),first:true});
  }
- const tmp=new THREE.Vector3(),tmp2=new THREE.Vector3();
+ const tmp=new THREE.Vector3(),tmp2=new THREE.Vector3(),prev=new THREE.Vector3();
+ let attract=null,now=0;// a spot on the water the geese were called to, and until when
  updates.push((t,dt)=>{
   for(const [i,g] of geese.entries()){
    // feeding: up-end with the head under water, then come back up; paddling stops meanwhile
@@ -88,22 +89,38 @@ export function createAnimals({scene,groundAt,mobile}){
    if(g.dabbleLeft>0)g.dabbleLeft-=dt;
    g.dabble=damp(g.dabble,g.dabbleLeft>0?1:0,g.dabbleLeft>0?4.5:3,dt);
    // stay roughly evenly spaced: the one behind closes a gap, the one in front eases off
-   const ahead=i?geese[i-1].theta-g.theta:.48,spacing=THREE.MathUtils.clamp((ahead-.48)*1.5,-.5,.6);
-   const target=(.115+.03*Math.sin(t*.21+i*2))*(1+spacing)*(1-.85*g.dabble);
-   g.speed=damp(g.speed,target,1.5,dt);
    const stroke=1+.22*Math.sin(t*2.6+g.phase);// each paddle stroke surges a little
-   const arc=Math.hypot(loop.L,loop.lateral)*.9;g.theta+=g.speed*stroke*dt/arc;
-   loopPoint(g.theta,tmp);loopPoint(g.theta+.02,tmp2);
-   const desired=Math.atan2(tmp2.x-tmp.x,tmp2.z-tmp.z);
-   g.yaw=g.first?desired:g.yaw+wrapAngle(desired-g.yaw)*(1-Math.exp(-2.2*dt));g.first=false;
-   g.group.position.set(tmp.x,waterY+.055+.007*Math.sin(t*1.7+g.phase),tmp.z);g.group.rotation.set(0,g.yaw,0);
+   prev.copy(g.pos);let desired=null;
+   if(attract&&t<attract.until){
+    // called: paddle over to the spot (spread out, kept inside the channel), then feed there
+    const by=-(attract.z+(i-1)*.35),half=riverWidth(by),tx=THREE.MathUtils.clamp(attract.x+(i-1)*.4,river(by)-half*.75,river(by)+half*.75),tz=-by;
+    const dx=tx-g.pos.x,dz=tz-g.pos.z,dist=Math.hypot(dx,dz);
+    g.speed=damp(g.speed,dist>.3?.24:0,2,dt);
+    if(dist>.05){g.pos.x+=dx/dist*Math.min(dist,g.speed*stroke*dt);g.pos.z+=dz/dist*Math.min(dist,g.speed*stroke*dt);desired=Math.atan2(dx,dz);}
+    if(dist<.4&&g.dabbleLeft<=0&&rand()<dt*.8)g.dabbleLeft=r(1.5,2.6);
+    g.rejoin=true;
+   }else{
+    if(g.rejoin){// pick up the loop again from wherever this goose is now
+     const by=-g.pos.z,sn=THREE.MathUtils.clamp((by-loop.by)/loop.L,-1,1),th=Math.asin(sn);g.theta=g.pos.x>=river(by)?th:Math.PI-th;g.rejoin=false;}
+    // stay roughly evenly spaced: the one behind closes a gap, the one in front eases off
+    const ahead=i?wrapAngle(geese[i-1].theta-g.theta):.48,spacing=THREE.MathUtils.clamp((ahead-.48)*1.5,-.5,.6);
+    const target=(.115+.03*Math.sin(t*.21+i*2))*(1+spacing)*(1-.85*g.dabble);
+    g.speed=damp(g.speed,target,1.5,dt);
+    const arc=Math.hypot(loop.L,loop.lateral)*.9;g.theta+=g.speed*stroke*dt/arc;
+    loopPoint(g.theta,tmp);loopPoint(g.theta+.02,tmp2);
+    if(g.first)g.pos.copy(tmp);else g.pos.lerp(tmp,1-Math.exp(-2*dt));
+    desired=Math.atan2(tmp2.x-tmp.x,tmp2.z-tmp.z);
+   }
+   const moved=g.pos.distanceTo(prev);if(moved>dt*.04&&!g.first)desired=Math.atan2(g.pos.x-prev.x,g.pos.z-prev.z);
+   if(desired!==null)g.yaw=g.first?desired:g.yaw+wrapAngle(desired-g.yaw)*(1-Math.exp(-2.2*dt));g.first=false;
+   g.group.position.set(g.pos.x,waterY+.055+.007*Math.sin(t*1.7+g.phase),g.pos.z);g.group.rotation.set(0,g.yaw,0);
    g.body.rotation.set(.55*g.dabble+.015*Math.sin(t*2.6+g.phase),0,.03*Math.sin(t*1.3+g.phase));
    // look around: hold a direction, then turn to a new one
    g.lookTimer-=dt;if(g.lookTimer<=0){g.lookTarget=r(-.9,.9)*(rand()<.3?1:.45);g.lookTimer=r(1.2,4);}
    g.look=damp(g.look,g.lookTarget*(1-g.dabble),5,dt);
    g.neck.rotation.set(2.1*g.dabble+.06*Math.sin(t*.9+g.phase),g.look*.45,0);
    g.head.rotation.set(-.35*g.dabble+.05*Math.sin(t*1.1+g.phase),g.look*.6,.08*Math.sin(t*.7+g.phase)*(1-g.dabble));
-   g.wake.material.uniforms.uTime.value=t;g.wake.material.uniforms.uStrength.value=THREE.MathUtils.clamp(g.speed/.12,0,1.2);
+   g.wake.material.uniforms.uTime.value=t;g.wake.material.uniforms.uStrength.value=THREE.MathUtils.clamp(g.speed/.12,0,1.4);
   }
  });
 
@@ -139,7 +156,10 @@ export function createAnimals({scene,groundAt,mobile}){
   const a=r(0,TAU),x=f.home[0]+Math.cos(a)*f.radius*.5,z=f.home[1]+Math.sin(a)*f.radius*.5;
   chickens.push({...c,home:f.home,radius:f.radius,y,x,z,yaw:r(0,TAU),mode:'idle',timer:r(.5,2),phase:0,target:null,pecks:0,peckT:0,headYaw:0,headTarget:0,snapTimer:0,shadow:contact(.3*s)});
  }
- const chooseChickenMode=c=>{const p=rand();if(p<.45){const a=r(0,TAU),d=Math.sqrt(rand())*c.radius;c.target=[c.home[0]+Math.cos(a)*d,c.home[1]+Math.sin(a)*d];c.mode='walk';}else if(p<.85){c.mode='peck';c.pecks=1+Math.floor(r(1,4));c.peckT=0;}else{c.mode='idle';c.timer=r(1,2.5);}};
+ let grain=null;const dummy=new THREE.Object3D();
+ const grainMesh=new THREE.InstancedMesh(new THREE.SphereGeometry(.009,5,4),new THREE.MeshStandardMaterial({color:0xd9b25a,roughness:.7}),40);grainMesh.visible=false;grainMesh.frustumCulled=false;group.add(grainMesh);
+ const nearGrain=c=>grain&&now<grain.until&&Math.hypot(c.x-grain.x,c.z-grain.z)<.7;
+ const chooseChickenMode=c=>{if(nearGrain(c)){c.mode='peck';c.pecks=3+Math.floor(r(0,4));c.peckT=0;return;}const p=rand();if(p<.45){const a=r(0,TAU),d=Math.sqrt(rand())*c.radius;c.target=[c.home[0]+Math.cos(a)*d,c.home[1]+Math.sin(a)*d];c.mode='walk';}else if(p<.85){c.mode='peck';c.pecks=1+Math.floor(r(1,4));c.peckT=0;}else{c.mode='idle';c.timer=r(1,2.5);}};
  updates.push((t,dt)=>{
   for(const c of chickens){
    let pitch=0,neckDrop=0,headThrust=0,bob=0,stepping=false;
@@ -151,11 +171,12 @@ export function createAnimals({scene,groundAt,mobile}){
     c.peckT+=dt;const u=c.peckT%.5;const down=u<.09?ease(u/.09):u<.14?1:u<.26?1-ease((u-.14)/.12):0;
     pitch=.42*Math.min(1,c.peckT*6);neckDrop=down;c.headYaw*=1-down;
     if(c.peckT>c.pecks*.5){c.mode='idle';c.timer=r(.4,1.6);}
-   }else if(c.mode==='walk'){
+   }else if(c.mode==='walk'||c.mode==='rush'){
+    const rush=c.mode==='rush';
     const dx=c.target[0]-c.x,dz=c.target[1]-c.z,dist=Math.hypot(dx,dz),want=Math.atan2(dx,dz),err=wrapAngle(want-c.yaw);
-    c.yaw+=THREE.MathUtils.clamp(err,-5*dt,5*dt);
-    if(dist<.04){c.mode='idle';c.timer=r(.3,1.2);}
-    else if(Math.abs(err)<.5){const v=.3*Math.min(1,dist*4);c.x+=Math.sin(c.yaw)*v*dt;c.z+=Math.cos(c.yaw)*v*dt;c.phase+=dt*3.6;stepping=true;}
+    c.yaw+=THREE.MathUtils.clamp(err,-(rush?8:5)*dt,(rush?8:5)*dt);
+    if(dist<.04){if(rush){c.mode='peck';c.pecks=5+Math.floor(r(0,4));c.peckT=0;}else{c.mode='idle';c.timer=r(.3,1.2);}}
+    else if(Math.abs(err)<(rush?.8:.5)){const v=(rush?.85:.3)*Math.min(1,dist*4);c.x+=Math.sin(c.yaw)*v*dt;c.z+=Math.cos(c.yaw)*v*dt;c.phase+=dt*(rush?6.5:3.6);stepping=true;pitch=rush?.18:0;}
     else c.phase+=dt*2.4,stepping=true;// shuffle round on the spot while turning
     // head-hold: the head stays put in the world while the body walks under it, then thrusts forward
     const half=(c.phase*2)%1;headThrust=half<.82?.03-.062*(half/.82):-.032+.062*ease((half-.82)/.18);
@@ -169,6 +190,9 @@ export function createAnimals({scene,groundAt,mobile}){
    c.shadow.position.set(c.x,c.y+.012,c.z);c.shadow.rotation.y=c.yaw;
   }
  });
+
+ updates.push(t=>{if(!grain)return;const left=grain.until-t;if(left<=0){grainMesh.visible=false;grain=null;return;}
+  const k=Math.min(1,left/4);for(let i=0;i<grain.points.length;i++){const p=grain.points[i];dummy.position.set(p[0],p[1],p[2]);dummy.rotation.set(0,0,0);dummy.scale.setScalar(k*p[3]);dummy.updateMatrix();grainMesh.setMatrixAt(i,dummy.matrix);}grainMesh.instanceMatrix.needsUpdate=true;});
 
  // ---------------- egrets
  function makeEgret(){
@@ -237,5 +261,12 @@ export function createAnimals({scene,groundAt,mobile}){
  const leader=new THREE.Vector3();
  return {group,geeseGroup,counts:{geese:geese.length,chickens:chickens.length,egrets:egrets.length},
   get leader(){return geese[0]?leader.copy(geese[0].group.position):leader;},
-  update(t){if(last===null){last=t;}const dt=Math.min(.1,Math.max(0,t-last));last=t;for(const u of updates)u(t,dt);}};
+  // where each kind of sound should come from, for the positional audio
+  voices:{goose:()=>geese[0]&&geese[0].pos.toArray(),hen:()=>{const h=chickens.filter((c,i)=>i>0);const c=h[Math.floor(rand()*h.length)];return c&&[c.x,c.y,c.z];},rooster:()=>chickens[0]&&[chickens[0].x,chickens[0].y,chickens[0].z]},
+  // a handful of grain on the field: chickens within reach run over and peck at it
+  feed(point){const y=groundAt(point.x,point.z);grain={x:point.x,z:point.z,until:now+11,points:Array.from({length:40},()=>{const a=r(0,TAU),d=Math.sqrt(rand())*.3;return [point.x+Math.cos(a)*d,y+.008,point.z+Math.sin(a)*d,r(.7,1.3)];})};grainMesh.visible=true;
+   let n=0;for(const c of chickens){const d=Math.hypot(c.x-point.x,c.z-point.z);if(d<10){const a=r(0,TAU),o=r(.08,.3);c.target=[point.x+Math.cos(a)*o,point.z+Math.sin(a)*o];c.mode='rush';c.y=y;n++;}}return n;},
+  // a call from the water: if the geese are near enough they come over to look
+  call(point){const lead=geese[0];if(!lead||lead.pos.distanceTo(tmp.set(point.x,lead.pos.y,point.z))>7)return false;attract={x:point.x,z:point.z,until:now+9};return true;},
+  update(t){now=t;if(last===null){last=t;}const dt=Math.min(.1,Math.max(0,t-last));last=t;for(const u of updates)u(t,dt);}};
 }

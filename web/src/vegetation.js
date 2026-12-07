@@ -87,9 +87,9 @@ class GeometryBuilder{
   for(let j=0;j<=rings;j++){const a=Math.PI*j/rings;for(let k=0;k<n;k++){const b=k/n*Math.PI*2;this.vertex([x+rx*Math.sin(a)*Math.cos(b),y+ry*Math.cos(a),z+rz*Math.sin(a)*Math.sin(b)],[Math.sin(a)*Math.cos(b),Math.cos(a),Math.sin(a)*Math.sin(b)],[k/n,j/rings]);}}
   for(let j=0;j<rings;j++)for(let k=0;k<n;k++){const a=start+j*n+k,b=start+j*n+(k+1)%n,c=start+(j+1)*n+k,d=start+(j+1)*n+(k+1)%n;this.triangle(a,c,b);this.triangle(b,c,d);}
  }
- cylinder(start,end,r1,r2,n=6){
+ cylinder(start,end,r1,r2,n=6,v0=0){
   const a=new THREE.Vector3(...start),b=new THREE.Vector3(...end),delta=b.clone().sub(a),q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),delta.clone().normalize()),length=delta.length(),base=this.p.length/3;
-  for(let row=0;row<2;row++)for(let k=0;k<n;k++){const ang=k/n*Math.PI*2,r=row?r2:r1,p=new THREE.Vector3(Math.cos(ang)*r,row*length,Math.sin(ang)*r).applyQuaternion(q).add(a),normal=new THREE.Vector3(Math.cos(ang),0,Math.sin(ang)).applyQuaternion(q);this.vertex(p.toArray(),normal.toArray(),[k/n,length*row]);}
+  for(let row=0;row<2;row++)for(let k=0;k<n;k++){const ang=k/n*Math.PI*2,r=row?r2:r1,p=new THREE.Vector3(Math.cos(ang)*r,row*length,Math.sin(ang)*r).applyQuaternion(q).add(a),normal=new THREE.Vector3(Math.cos(ang),0,Math.sin(ang)).applyQuaternion(q);this.vertex(p.toArray(),normal.toArray(),[k/n,v0+length*row]);}
   for(let k=0;k<n;k++){const a=base+k,b=base+(k+1)%n,c=base+n+k,d=base+n+(k+1)%n;this.triangle(a,c,b);this.triangle(b,c,d);}
  }
  finish(){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(this.p,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(this.n,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(this.uv,2));g.setIndex(this.i);g.computeBoundingSphere();return g;}
@@ -154,12 +154,46 @@ export async function createVegetation({scene,materials,leafTexture,time,wind,mo
  for(let i=0;i<70;i++)trees.push([r(-32,33),r(-64,-30),r(.85,1.5)]);
  for(let i=0;i<22;i++)trees.push([rand()<.5?r(-40,-25):r(26,42),r(-20,35),r(1.0,1.8)]);
  const focal=['maple','evergreen','ginkgo','evergreen','sweetgum','ginkgo','maple','evergreen','sweetgum'];
+ // The nine trees near the viewpoints are grown as real branching structures: a leaning trunk that forks
+ // into curved limbs, limbs into branches, branches into twigs, with the leaves gathered in clumps at the
+ // twigs. Light passes between the clumps and the limbs show inside the crown, instead of a ball of cards
+ // around a pole. Farther trees keep the cheaper ball crown.
+ const up=new THREE.Vector3(0,1,0);
+ function grow(x,floor,z,s,species,tone){
+  const crownCentre=[x,floor+4.1*s,z],clumps=[];
+  const segment=(from,dir,length,r0,r1,segs,n)=>{let p=from.clone(),d=dir.clone(),v=0;const step=length/segs;for(let k=0;k<segs;k++){
+    d.add(new THREE.Vector3(r(-.1,.1),.06,r(-.1,.1))).normalize();const q=p.clone().addScaledVector(d,step),tail=p.clone().addScaledVector(d,-Math.min(.02,step*.1));
+    trunks.cylinder(tail.toArray(),q.toArray(),r0+(r1-r0)*k/segs,r0+(r1-r0)*(k+1)/segs,n,v);v+=step;p=q;}return {end:p,dir:d};};
+  const branch=(from,dir,length,radius,depth)=>{
+   const {end,dir:d}=segment(from,dir,length,radius,radius*(depth>=2?.25:.55),depth<1?7:depth<2?5:4,depth<1?7:depth<2?5:4);
+   if(depth>=2){clumps.push(end.clone().addScaledVector(d,.12*s),end.clone().addScaledVector(d,-.18*s));if(rand()<.6)clumps.push(from.clone().lerp(end,.55).add(new THREE.Vector3(r(-.2,.2)*s,r(0,.15)*s,r(-.2,.2)*s)));return;}
+   if(depth===1)clumps.push(from.clone().lerp(end,.7).add(new THREE.Vector3(r(-.25,.25)*s,r(.05,.2)*s,r(-.25,.25)*s)));
+   const kids=depth===0?3:2+(rand()<.5?1:0);
+   for(let k=0;k<kids;k++){
+    const t=depth===0?r(.55,1):r(.6,1),start=from.clone().lerp(end,t),side=new THREE.Vector3(r(-1,1),0,r(-1,1)).normalize();
+    const nd=d.clone().multiplyScalar(.55).add(side.multiplyScalar(.75)).add(up.clone().multiplyScalar(depth===0?.45:.25)).normalize();
+    branch(start,nd,length*(depth===0?.6:.5),radius*.55*(1-.3*t),depth+1);
+   }
+  };
+  const lean=new THREE.Vector3(r(-.12,.12),1,r(-.12,.12)).normalize();
+  const fork=segment(new THREE.Vector3(x,floor-.1,z),lean,2.3*s,.17*s,.12*s,6,10);
+  const limbs=4+(rand()<.5?1:0),turn=r(0,6.28);
+  for(let k=0;k<limbs;k++){const a=turn+k/limbs*6.28+r(-.3,.3),tilt=r(.5,.85);
+   branch(fork.end.clone().addScaledVector(lean,-r(0,.4)*s),new THREE.Vector3(Math.cos(a)*Math.sin(tilt),Math.cos(tilt),Math.sin(a)*Math.sin(tilt)),r(1.7,2.3)*s,.07*s,0);}
+  for(const c of clumps){
+   const n=mobile?6:11,height=THREE.MathUtils.clamp((c.y-floor)/(5.5*s),0,1),out=Math.min(1,Math.hypot(c.x-x,c.z-z)/(2.4*s));
+   const anchor=[c.x*.45+crownCentre[0]*.55,c.y*.45+crownCentre[1]*.55,c.z*.45+crownCentre[2]*.55];
+   for(let i=0;i<n;i++){const col=speciesColor(species,rand,.5),occ=.55+.45*Math.min(1,.4*height+.6*out)*r(.85,1.1);
+    treeCards.push({crown:anchor,x:c.x+r(-.4,.4)*s,y:c.y+r(-.26,.3)*s,z:c.z+r(-.4,.4)*s,rx:r(-1.7,1.7),ry:r(0,6.28),rz:r(-1.2,1.2),s:r(.32,.52)*s,h:(tone.h+col.h)/2,sat:(tone.sat+col.sat)/2,l:((tone.l+col.l)/2)*occ});}
+  }
+ }
  for(const [ti,[x,z,s]] of trees.entries()){
   const species=focal[ti]||pickSpecies(rand),tone=speciesColor(species,rand,.35);
   const floor=Math.max(.21,hillHeight(x,z)),top=4.8*s;
+  if(ti<9){grow(x,floor,z,s,species,tone);continue;}
   trunks.cylinder([x,floor,z],[x+.18*s,floor+top,z-.12*s],.15*s,.034*s,8);
   for(let k=0;k<7;k++){const a=k*2.4,radius=r(1.0,1.65)*s,sy=floor+(1.8+k*.35)*s,end=[x+Math.cos(a)*radius,floor+(3.5+k*.21)*s,z+Math.sin(a)*radius];trunks.cylinder([x,sy,z],end,.07*s,.012*s,5);}
-  const near=ti<9,cards=near?(mobile?200:400):(mobile?100:170),size=near?[.34,.6]:[.56,.98],crown=[x,floor+4.35*s,z];
+  const cards=mobile?100:170,size=[.56,.98],crown=[x,floor+4.35*s,z];
   for(let i=0;i<cards;i++){
    const theta=r(0,6.28),v=r(-1,1),rr=Math.sqrt(1-v*v),rad=Math.pow(rand(),.35),px=x+rr*Math.cos(theta)*2.35*s*rad,pz=z+rr*Math.sin(theta)*2.15*s*rad,py=floor+4.35*s+v*1.65*s;
    const c=speciesColor(species,rand,.5),occ=.5+.5*Math.min(1,rad*.75+(v+1)*.22);treeCards.push({crown,x:px,y:py,z:pz,rx:r(-1.7,1.7),ry:r(0,6.28),rz:r(-1.2,1.2),s:r(size[0],size[1])*s,h:(tone.h+c.h)/2,sat:(tone.sat+c.sat)/2,l:((tone.l+c.l)/2)*r(.86,1.1)*occ});

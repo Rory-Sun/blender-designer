@@ -38,7 +38,9 @@ export function createVillage(scene, materials) {
  const stone=materials.stone.clone();stone.color.set(0x9a958a);
  const granite=lifted(materials.stone,[.62,.60,.56],.62,1.6,'granite-v1');granite.normalScale.set(.4,.4);
  const interior=new THREE.MeshStandardMaterial({color:0x0d0d0b,roughness:1});
- const lamp=new THREE.MeshStandardMaterial({color:0x2a1c10,emissive:0xf09040,emissiveIntensity:.75,roughness:1});
+ const lampFor=()=>new THREE.MeshStandardMaterial({color:0x0d0b08,emissive:0xf09040,emissiveIntensity:0,roughness:1});
+ const houseLights=[],lanternMat=new THREE.MeshStandardMaterial({color:0x8e1f14,emissive:0xff5a1e,emissiveIntensity:.12,roughness:.7});
+ let lamp=null,lampLit=null;
  const red=new THREE.MeshStandardMaterial({color:0x9a2b20,roughness:.85});
  const pottery=new THREE.MeshStandardMaterial({color:0x75604b,roughness:.95,side:THREE.DoubleSide});
  const metal=new THREE.MeshStandardMaterial({color:0x373b32,roughness:.7,metalness:.6});
@@ -63,7 +65,7 @@ export function createVillage(scene, materials) {
   for(let j=0;j<rows;j++){const a=j*2;idx.push(a,a+2,a+1,a+1,a+2,a+3);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();add(g,m);}
  function windowAt(cx,cy,z,w,h,glow){
-  box(cx,cy,z-.11,w,h,.05,glow?lamp:interior);
+  box(cx,cy,z-.11,w,h,.05,glow?lampLit:lamp);
   // frame, then a lattice of thin bars: three mullions and three transoms
   box(cx-w/2-.035,cy,z,.07,h+.07,.12,timber);box(cx+w/2+.035,cy,z,.07,h+.07,.12,timber);
   box(cx,cy+h/2+.035,z,w+.14,.07,.13,timber);
@@ -95,6 +97,7 @@ export function createVillage(scene, materials) {
   for(let row=0;row<2;row++)for(let col=0;col<Math.ceil(w/.42);col++){const bw=.30+rand()*.16,bx=x-w/2+(col+.5)*.42-(row%2)*.18;if(Math.abs(bx-x)>w/2)continue;box(bx,.2+row*.17,front+.08,bw,.14+rand()*.03,.14,stone);}
   box(x,base+h/2,back,w,h,.24,wall);box(x-w/2+.11,base+h/2,z,.22,h,d,wall);box(x+w/2-.11,base+h/2,z,.22,h,d,wall);
   const glow=houseIndex===0||houseIndex===4;
+  lamp=lampFor();lampLit=lampFor();lampLit.emissiveIntensity=.75;houseLights.push({lamp,lampLit,base:glow?.75:0,at:[.32,.55,.4,.7,.47,.62,.78][houseIndex%7]});
   const openings=[{x:x-.05,y:base+.98,w:1.02,h:1.96,door:true},{x:x-w*.31,y:base+1.5,w:.62,h:.66,glow},{x:x+w*.31,y:base+1.5,w:.62,h:.66}];
   if(h>3.3)for(const dx of [-w*.28,w*.28])openings.push({x:x+dx,y:base+2.85,w:.52,h:.46});
   weather.windows=openings.filter(o=>!o.door);
@@ -105,6 +108,9 @@ export function createVillage(scene, materials) {
   }
   for(const o of openings){if(o.door)doorAt(o.x,o.y,front+.06,o.w,o.h,houseIndex<4);else windowAt(o.x,o.y,front+.06,o.w,o.h,o.glow);}
   box(x-.05,.34,front+.34,1.6,.16,.5,granite);
+  if(houseIndex===0||houseIndex===2)for(const side of [-1,1]){const lx=x-.05+side*.78,ly=base+2.32,lz=front+.42;
+   add(new THREE.LatheGeometry([0,.05,.11,.14,.15,.14,.11,.05,0].map((r,k)=>new THREE.Vector2(r,k*.034)),12),lanternMat,lx,ly-.14,lz);
+   box(lx,ly+.02,lz,.07,.03,.07,timber);box(lx,ly-.165,lz,.07,.03,.07,timber);beam([lx,ly+.03,lz],[lx,ly+.28,lz-.18],.006,timber);}
 
   // Concave roof profile: drop(t) = R(1-(1-t)^1.35) from the ridge (t=0) to the eave (t=1).
   const rise=d*.34,overhang=.62,span=d/2+overhang,gable=horseHead?0:.38,tw=(d/2)/span,R=(rise-.04)/(1-Math.pow(1-tw,1.35));
@@ -168,11 +174,13 @@ export function createVillage(scene, materials) {
   // consistent metre-scale texture coordinates on every face
   const p=g.attributes.position,n=g.attributes.normal,uv=g.attributes.uv;
   for(let i=0;i<p.count;i++){if(Math.abs(n.getY(i))>.5)uv.setXY(i,p.getX(i)*.65,p.getZ(i)*.65);else if(Math.abs(n.getX(i))>.5)uv.setXY(i,p.getZ(i)*.65,p.getY(i)*.65);else uv.setXY(i,p.getX(i)*.65,p.getY(i)*.65);}
-  const mesh=new THREE.Mesh(g,mat);mesh.castShadow=mat!==lamp;mesh.receiveShadow=true;mesh.userData.region='village';group.add(mesh);
+  const mesh=new THREE.Mesh(g,mat);mesh.castShadow=!houseLights.some(l=>l.lamp===mat||l.lampLit===mat)&&mat!==lanternMat;mesh.receiveShadow=true;mesh.userData.region='village';group.add(mesh);
  }
  const tileGeometry=new THREE.CylinderGeometry(.11,.10,.27,6,1,true,Math.PI/2,Math.PI);tileGeometry.scale(1,1,.45);
  const tileMesh=new THREE.InstancedMesh(tileGeometry,tileMat,tiles.length),color=new THREE.Color();
  tiles.forEach((t,i)=>{dummy.position.set(t.x,t.y,t.z);dummy.rotation.set(t.rx+(rand()-.5)*.04,(rand()-.5)*.03,(rand()-.5)*.03);dummy.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),t.yaw||0));dummy.scale.set(.96+rand()*.08,.97+rand()*.06,1);dummy.updateMatrix();tileMesh.setMatrixAt(i,dummy.matrix);tileMesh.setColorAt(i,color.setRGB(t.shade,t.shade*1.01,t.shade*1.02));});
  tileMesh.castShadow=true;tileMesh.receiveShadow=true;tileMesh.userData.region='village';tileMesh.name='Small grey roof tiles';tileMesh.computeBoundingSphere();group.add(tileMesh);
- scene.add(group);return {group,chimneys,fronts,counts:{houses:houses.length,roofTiles:tiles.length}};
+ // dusk 0..1: each house switches its lights on at its own moment as night falls; lanterns glow red
+ function setDusk(f){for(const l of houseLights){const on=THREE.MathUtils.smoothstep(f,l.at,l.at+.08);l.lamp.emissiveIntensity=on*.85;l.lampLit.emissiveIntensity=Math.max(l.base*(1-f),on*1.0);}lanternMat.emissiveIntensity=.12+THREE.MathUtils.smoothstep(f,.35,.6)*1.3;}
+ scene.add(group);return {group,chimneys,fronts,setDusk,counts:{houses:houses.length,roofTiles:tiles.length}};
 }
