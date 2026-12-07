@@ -98,6 +98,8 @@ function instance(geometry,material,placements,name,group,{shadow=false,colors=t
  placements.forEach((p,i)=>{dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(p.rx||0,p.ry||0,p.rz||0);const s=p.s||1;dummy.scale.set(p.sx||s,p.sy||s,p.sz||s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);if(colors){c.setHSL(p.h??.22,p.sat??.35,p.l??.65);mesh.setColorAt(i,c);}});
  mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;mesh.name=name;mesh.castShadow=shadow;mesh.receiveShadow=true;mesh.computeBoundingSphere();group.add(mesh);return mesh;
 }
+let forestPending=null;
+export function prefetchForest(){return forestPending??=new THREE.TextureLoader().loadAsync('./assets/tree.webp');}
 export async function createVegetation({scene,materials,leafTexture,time,wind,mobile=false}){
  const rand=random(112),group=new THREE.Group();group.name='Wind-animated botanical instances';scene.add(group);
  const r=(a,b)=>a+(b-a)*rand(),grassPositions=[],ricePositions=[],treeCards=[],bushCards=[];
@@ -184,7 +186,7 @@ export async function createVegetation({scene,materials,leafTexture,time,wind,mo
  const flowerMat=windMaterial(new THREE.MeshStandardMaterial({color:0xffffff,roughness:.73,side:THREE.DoubleSide}),time,wind);
  instance(stemB.finish(),stemMat,flowerStemPositions,'Cosmos stems',group);instance(flowerB.finish(),flowerMat,flowerPositions,'Pink white and yellow cosmos',group);
  
- const forestTexture=await new THREE.TextureLoader().loadAsync('./assets/tree.png');forestTexture.colorSpace=THREE.SRGBColorSpace;
+ const forestTexture=await prefetchForest();forestTexture.colorSpace=THREE.SRGBColorSpace;
  const forestMat=windMaterial(new THREE.MeshBasicMaterial({map:forestTexture,alphaTest:.5,side:THREE.DoubleSide,color:0xffffff}),{value:0},{value:0},'forest',{tint:.95});
  // Mid-distance trees have solid, irregular crowns so orbiting does not expose
  // a wall of identical flat cutouts. Only the farthest haze uses image cards.

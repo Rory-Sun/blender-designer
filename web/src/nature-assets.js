@@ -5,10 +5,16 @@ import {isVillageYard} from './village-layout.js';
 
 // These are authored/scanned Poly Haven assets, instanced at their actual scale.
 // Atlas UVs are preserved; display-grid translations in the source files are not.
+const names=['grass_medium_01','fern_02','rock_moss_set_01'];
+let pending=null;
+// Called at the very start of loading so these downloads run alongside the main textures.
+export function prefetchNature(){
+ if(!pending){const loader=new GLTFLoader();pending={loaded:Promise.all(names.map(n=>loader.loadAsync(`./assets/nature/${n}/${n}.gltf`))),masks:Promise.all(names.slice(0,2).map(n=>new THREE.TextureLoader().loadAsync(`./assets/nature/${n}/textures/${n}_alpha_1k.webp`)))};}
+ return pending;
+}
 export async function createNatureAssets({scene,land,time,wind,mobile}){
- const loader=new GLTFLoader(),names=['grass_medium_01','fern_02','rock_moss_set_01'];
- const loaded=await Promise.all(names.map(n=>loader.loadAsync(`./assets/nature/${n}/${n}.gltf`)));
- const masks=await Promise.all(names.slice(0,2).map(n=>new THREE.TextureLoader().loadAsync(`./assets/nature/${n}/textures/${n}_alpha_1k.jpg`)));for(const t of masks)t.flipY=false;
+ const {loaded:loadedPromise,masks:maskPromise}=prefetchNature();
+ const loaded=await loadedPromise,masks=await maskPromise;for(const t of masks)t.flipY=false;
  const variants=loaded.map(g=>{const meshes=[];g.scene.updateMatrixWorld(true);g.scene.traverse(o=>{if(!o.isMesh)return;const geometry=o.geometry.clone();geometry.computeBoundingBox();const box=geometry.boundingBox,center=box.getCenter(new THREE.Vector3());geometry.translate(-center.x,-box.min.y,-center.z);const size=box.getSize(new THREE.Vector3());meshes.push({geometry,material:o.material.clone(),size,name:o.name});});return meshes;});
  const group=new THREE.Group();group.name='Scanned grasses ferns and mossy creek stones';scene.add(group);
  const rng=random(364),r=(a,b)=>a+rng()*(b-a),dummy=new THREE.Object3D(),c=new THREE.Color(),batches=new Map();

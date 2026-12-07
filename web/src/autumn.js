@@ -12,8 +12,19 @@ export function createAutumn({scene,materials,land,village,leafTexture,time,wind
  const dummy=new THREE.Object3D(),color=new THREE.Color(),updates=[];
  // ground height under any point, from the (now upward-facing) exported valley floor
  const floor=[];land.traverse(o=>{if(o.isMesh&&o.visible&&o.name.startsWith('terrain_'))floor.push(o);});
- const ray=new THREE.Raycaster(),down=new THREE.Vector3(0,-1,0);
- const groundAt=(x,z,fallback=.27)=>{ray.set(new THREE.Vector3(x,8,z),down);const h=ray.intersectObjects(floor,false)[0];return h?h.point.y:fallback;};
+ const cells=new Map(),tris=[],key=(i,j)=>i*4096+j;
+ for(const m of floor){m.updateMatrixWorld(true);const g=m.geometry,p=g.attributes.position,idx=g.index,v=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()];
+  const count=idx?idx.count:p.count;
+  for(let k=0;k<count;k+=3){for(let q=0;q<3;q++)v[q].fromBufferAttribute(p,idx?idx.getX(k+q):k+q).applyMatrix4(m.matrixWorld);
+   const t=v.map(a=>[a.x,a.y,a.z]),n=tris.push(t)-1;
+   const x0=Math.floor(Math.min(t[0][0],t[1][0],t[2][0])),x1=Math.floor(Math.max(t[0][0],t[1][0],t[2][0])),z0=Math.floor(Math.min(t[0][2],t[1][2],t[2][2])),z1=Math.floor(Math.max(t[0][2],t[1][2],t[2][2]));
+   for(let i=x0;i<=x1;i++)for(let j=z0;j<=z1;j++){const c=key(i+2048,j+2048);let list=cells.get(c);if(!list)cells.set(c,list=[]);list.push(n);}}}
+ const groundAt=(x,z,fallback=.27)=>{
+  const list=cells.get(key(Math.floor(x)+2048,Math.floor(z)+2048));if(!list)return fallback;let best=-Infinity;
+  for(const n of list){const [a,b,c]=tris[n],d=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2]);if(Math.abs(d)<1e-9)continue;
+   const u=((b[2]-c[2])*(x-c[0])+(c[0]-b[0])*(z-c[2]))/d,w=((c[2]-a[2])*(x-c[0])+(a[0]-c[0])*(z-c[2]))/d,s=1-u-w;
+   if(u>=-1e-6&&w>=-1e-6&&s>=-1e-6)best=Math.max(best,u*a[1]+w*b[1]+s*c[1]);}
+  return best>-Infinity?best:fallback;};
 
  // Straw: a generated texture of fine vertical stalks, used for colour and relief, so stacks and sheaves
  // read as bundled fibre rather than smooth plaster.

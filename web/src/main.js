@@ -7,13 +7,13 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
-import {createVegetation,hillHeight,random,river,riverWidth} from './vegetation.js';
+import {createVegetation,prefetchForest,hillHeight,random,river,riverWidth} from './vegetation.js';
 import {createCreek} from './water.js';
 import {NatureAudio} from './audio.js';
 import {createVillage} from './village.js';
 import {createAnimals} from './animals.js';
 import {createHabitat} from './habitat.js';
-import {createNatureAssets} from './nature-assets.js';
+import {createNatureAssets,prefetchNature} from './nature-assets.js';
 import {createAutumn} from './autumn.js';
 
 const $=id=>document.getElementById(id),canvas=$('world'),stage=$('stage'),params=new URLSearchParams(location.search),mobile=innerWidth<720;
@@ -31,10 +31,10 @@ const presets={
 };
 const details={overview:['溪畔秋日','拖动环绕 · 滚轮拉近 · 点击探索'],bridge:['溪上的石桥','石板上的苔痕，记录着日复一日的水声。'],rice:['风经过稻田','稻穗微微俯身，阳光落在叶尖。'],geese:['溪里的白鹅','三只白鹅顺着溪水慢慢地游，东张西望，不时把头扎进水里找吃的。'],village:['山脚的农舍','灰瓦、土墙与树影，是山村熟悉的颜色。']};
 const hotspotDefs=[{id:'bridge',label:'石桥',pos:new THREE.Vector3(2.6,1.25,-5)},{id:'geese',label:'白鹅',pos:new THREE.Vector3(2,.6,-1.4)},{id:'village',label:'农舍',pos:new THREE.Vector3(5.3,3.55,-22.2)}];
-const modes={sunset:{label:'暖夕',sun:0xffb86b,sky:0xcdb995,energy:3.6,hemi:.78,elevation:13,azimuth:258,exposure:.86,fog:.0085},day:{label:'晴日',sun:0xfff0d2,sky:0xbcd3dc,energy:3.3,hemi:.8,elevation:44,azimuth:330,exposure:.8,fog:.008},mist:{label:'晨雾',sun:0xf6e4bd,sky:0xc1ceca,energy:2.0,hemi:.85,elevation:18,azimuth:300,exposure:.85,fog:.020}};
+const modes={sunset:{label:'暖夕',sun:0xffb86b,sky:0xcdb995,energy:3.6,hemi:.78,elevation:13,azimuth:258,exposure:.86,fog:.0085},day:{label:'晴日',sun:0xfff0d2,sky:0xbcd3dc,energy:3.3,hemi:.8,elevation:44,azimuth:330,exposure:.8,fog:.008},mist:{label:'晨雾',sun:0xf6e4bd,sky:0xc9cfc8,energy:2.0,hemi:.85,elevation:18,azimuth:300,exposure:.85,fog:.016}};
 const currentLight={...modes.sunset,sun:new THREE.Color(modes.sunset.sun),sky:new THREE.Color(modes.sunset.sky)};
 function progress(value,label){const n=Math.max(Number($('progress').dataset.value||0),value);$('progress').dataset.value=n;$('progress').style.width=n+'%';$('loading-label').textContent=label;}
-function textureSet(loader,prefix){return Promise.all(['color','normal','rough'].map(channel=>loader.loadAsync(`./assets/${prefix}-${channel}.jpg`)));}
+function textureSet(loader,prefix){return Promise.all(['color','normal','rough'].map(channel=>loader.loadAsync(`./assets/${prefix}-${channel}.webp`)));}
 function materialFrom(maps,options={}){const [map,normalMap,roughnessMap]=maps;map.colorSpace=THREE.SRGBColorSpace;for(const t of maps){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());}return new THREE.MeshStandardMaterial({map,normalMap,roughnessMap,normalScale:new THREE.Vector2(.65,.65),roughness:.93,...options});}
 // Part of the exported valley floor has downward-facing triangles (the paddies and the bank west of the
 // path); back-face culling dropped them and left black holes onto the sunken base terrain. Flip any
@@ -54,7 +54,9 @@ function setEnvironment(){if(!pmrem)return;const env=new THREE.Scene();env.add(s
 function lighting(force=false){
  const m=currentLight,phi=THREE.MathUtils.degToRad(90-m.elevation),theta=THREE.MathUtils.degToRad(m.azimuth),direction=new THREE.Vector3().setFromSphericalCoords(1,phi,theta);
  sun.position.copy(direction).multiplyScalar(70).add(new THREE.Vector3(0,0,-8));sun.color.copy(m.sun);sun.intensity=m.energy;hemi.intensity=m.hemi;scene.fog.color.copy(m.sky);scene.fog.density=m.fog;renderer.setClearColor(m.sky);renderer.toneMappingExposure=m.exposure;
- sky.material.uniforms.sunPosition.value.copy(direction);sky.material.uniforms.turbidity.value=state.light==='mist'?6:2.6;sky.material.uniforms.rayleigh.value=1.2;
+ sky.material.uniforms.sunPosition.value.copy(direction);sky.material.uniforms.turbidity.value=2.6;sky.material.uniforms.rayleigh.value=1.2;
+ // in mist there is no blue sky to see: the background is the mist itself, so fogged hills never end in a hard band
+ sky.visible=state.light!=='mist';
  if(creek){creek.mesh.material.uniforms.sunDirection.value.copy(direction);creek.mesh.material.uniforms.sunColor.value.copy(m.sun);}
  renderer.shadowMap.needsUpdate=true;if(force)setEnvironment();
 }
@@ -113,30 +115,40 @@ function setupComposer(){
 async function init(){
  try{
   progress(4,'沿着溪流，走进山野');
-  renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
+  renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;// PCFSoft is deprecated and silently becomes PCF at render time; naming it here keeps precompiled programs validrenderer.shadowMap.autoUpdate=false;
   scene=new THREE.Scene();scene.environmentIntensity=.25;scene.fog=new THREE.FogExp2(0xb5c9ca,.01);
   camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.12,420);camera.position.fromArray(presets.overview.position);
   controls=new OrbitControls(camera,canvas);controls.target.fromArray(presets.overview.target);controls.enableDamping=!reduced.matches;controls.dampingFactor=.08;controls.rotateSpeed=.6;controls.zoomSpeed=.8;controls.enablePan=true;controls.minDistance=2;controls.maxDistance=66;controls.minPolarAngle=.12;controls.maxPolarAngle=1.52;controls.maxTargetRadius=44;controls.cursor.set(0,1,-9);controls.update();resize();
   hemi=new THREE.HemisphereLight(0xcbe0e4,0x5b6036,1.3);scene.add(hemi);
   sun=new THREE.DirectionalLight(0xffd69a,3.4);sun.target.position.set(0,0,-8);scene.add(sun,sun.target);sun.castShadow=true;sun.shadow.mapSize.set(mobile?1024:2048,mobile?1024:2048);Object.assign(sun.shadow.camera,{left:-32,right:32,top:34,bottom:-34,near:1,far:150});sun.shadow.bias=-.00025;sun.shadow.normalBias=.015;sun.shadow.radius=2;
   sky=new Sky();sky.scale.setScalar(350);sky.material.uniforms.mieCoefficient.value=.004;sky.material.uniforms.mieDirectionalG.value=.78;scene.add(sky);pmrem=new THREE.PMREMGenerator(renderer);
+  prefetchNature();prefetchForest();
   const loader=new THREE.TextureLoader(),gltfLoader=new GLTFLoader();let completed=0;const loaded=p=>p.then(v=>{completed++;progress(10+completed*5,'阳光正落在草木之间');return v;});
-  const [stone,plaster,ground,soil,bark,roof,wood,leaf,normal,land]=await Promise.all([textureSet(loader,'stone'),textureSet(loader,'wall-detail'),textureSet(loader,'ground'),textureSet(loader,'soil'),textureSet(loader,'bark'),textureSet(loader,'slate-detail'),textureSet(loader,'wood'),loader.loadAsync('./assets/leaves.png'),loader.loadAsync('./assets/water-normal.jpg'),gltfLoader.loadAsync('./assets/countryside.glb')].map(loaded));
+  const [stone,plaster,ground,soil,bark,roof,wood,leaf,normal,land]=await Promise.all([textureSet(loader,'stone'),textureSet(loader,'wall-detail'),textureSet(loader,'ground'),textureSet(loader,'soil'),textureSet(loader,'bark'),textureSet(loader,'slate-detail'),textureSet(loader,'wood'),loader.loadAsync('./assets/leaves.webp'),loader.loadAsync('./assets/water-normal.webp'),gltfLoader.loadAsync('./assets/countryside.glb')].map(loaded));
   const materials={stone:materialFrom(stone,{color:0xc6c3aa}),plaster:materialFrom(plaster,{color:0xe9e1c7}),ground:materialFrom(ground,{color:0xc3c9a4}),soil:materialFrom(soil,{color:0xe0cba4}),bark:materialFrom(bark,{color:0xb7b399}),roof:materialFrom(roof,{color:0x9eaa9c}),wood:materialFrom(wood,{color:0x9a8870}),dark:new THREE.MeshStandardMaterial({color:0x182219,roughness:.95})};materials.earthwall=materials.plaster.clone();materials.earthwall.color.set(0xd5bc85);materials.rock=materials.stone.clone();materials.rock.color.set(0x969d88);
   scene.add(land.scene);land.scene.traverse(o=>{if(!o.isMesh)return;if(o.userData.region==='village'||o.name.startsWith('village_')){o.visible=false;return;}const key=o.userData.surface||o.name.split('_').at(-1);if(key==='soil'){o.visible=false;return;}if(o.name==='terrain_ground'||o.name==='terrain_soil')faceUp(o);o.material=materials[key]||materials.stone;o.castShadow=key!=='ground'&&key!=='soil';o.receiveShadow=true;o.userData.region=o.userData.region||o.name.split('_')[0];if(['bridge','village'].includes(o.userData.region))pickables.push(o);});
-  addMountains(materials.ground);
-  createHabitat(scene,materials,mobile);
+  // load-phase timings (ms) for diagnosing slow starts: window.__timings
+  const T=window.__timings=[];let tp=performance.now();const mark=n=>{const now=performance.now();T.push([n,Math.round(now-tp)]);tp=now;};mark('textures+models');
+  addMountains(materials.ground);mark('mountains');
+  createHabitat(scene,materials,mobile);mark('habitat');
   progress(73,'草木随风，溪水有声');
-  natureAssets=await createNatureAssets({scene,land:land.scene,time,wind,mobile});
-  nature=await createVegetation({scene,materials,leafTexture:leaf,time,wind,mobile});
-  village=createVillage(scene,materials);pickables.push(village.group);
-  autumn=createAutumn({scene,materials,land:land.scene,village,leafTexture:leaf,time,wind,mobile});pickables.push(autumn.bridge);
-  animals=createAnimals({scene,groundAt:autumn.groundAt,mobile});pickables.push(animals.geeseGroup);
-  lighting();const direction=sun.position.clone().sub(sun.target.position).normalize();creek=createCreek(scene,normal,direction,mobile);pickables.push(creek.mesh);
+  natureAssets=await createNatureAssets({scene,land:land.scene,time,wind,mobile});mark('natureAssets');
+  nature=await createVegetation({scene,materials,leafTexture:leaf,time,wind,mobile});mark('vegetation');
+  village=createVillage(scene,materials);pickables.push(village.group);mark('village');
+  autumn=createAutumn({scene,materials,land:land.scene,village,leafTexture:leaf,time,wind,mobile});pickables.push(autumn.bridge);mark('autumn');
+  animals=createAnimals({scene,groundAt:autumn.groundAt,mobile});pickables.push(animals.geeseGroup);mark('animals');
+  lighting();const direction=sun.position.clone().sub(sun.target.position).normalize();creek=createCreek(scene,normal,direction,mobile);mark('creek');pickables.push(creek.mesh);
   const riceProxy=new THREE.Mesh(new THREE.BoxGeometry(18,1.0,18),new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false}));riceProxy.position.set(-9,.76,-17);riceProxy.userData.region='rice';scene.add(riceProxy);pickables.push(riceProxy);
-  resize();setEnvironment();setupComposer();setupInteraction();setMotion(state.motion);
-  progress(92,'风景即将展开');await renderer.compileAsync(scene,camera);renderer.shadowMap.needsUpdate=true;
-  state.ready=true;document.body.dataset.ready='true';updateHotspots();if(composer)composer.render(0);else renderer.render(scene,camera);progress(100,'欢迎来到溪畔');$('loading').classList.add('complete');setTimeout(()=>$('loading').hidden=true,550);announce('三维场景已就绪。拖动环绕，滚轮拉近，点击物体探索。');
+  resize();setEnvironment();setupComposer();setupInteraction();setMotion(state.motion);mark('env+composer');
+  progress(92,'风景即将展开');// Precompile for the targets the scene is really drawn into. Programs depend on the render target
+  // (an off-screen target gets no tone mapping and linear output), and the composer and the water's mirror
+  // both draw off-screen; compiling only for the canvas left ~50 programs to compile synchronously on the
+  // first frame, freezing the page for several seconds.
+  const offscreen=composer?composer.readBuffer:new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType});
+  renderer.setRenderTarget(offscreen);const compiling=[renderer.compileAsync(scene,camera)];renderer.setRenderTarget(null);
+  if(!composer)compiling.push(renderer.compileAsync(scene,camera));
+  await Promise.all(compiling);if(!composer)offscreen.dispose();mark('compile');renderer.shadowMap.needsUpdate=true;
+  state.ready=true;document.body.dataset.ready='true';updateHotspots();const before=renderer.info.programs.length;if(composer)composer.render(0);else renderer.render(scene,camera);mark('firstRender');T.push(['programs',before+'→'+renderer.info.programs.length]);progress(100,'欢迎来到溪畔');$('loading').classList.add('complete');setTimeout(()=>$('loading').hidden=true,550);announce('三维场景已就绪。拖动环绕，滚轮拉近，点击物体探索。');
   raf=requestAnimationFrame(animate);
  }catch(error){state.error=String(error.message||error);console.error('Countryside initialization failed',error);$('loading').classList.add('error');$('loading-label').textContent='暂时没能展开三维风景';$('load-error').hidden=false;$('retry').addEventListener('click',()=>location.reload());}
 }
