@@ -121,23 +121,61 @@ export function createAutumn({scene,materials,land,village,leafTexture,time,wind
   const poles=stacks.map(p=>({...p,y:p.y+2.0*p.sy,sx:1,sy:1,sz:1}));
   instanced(new THREE.CylinderGeometry(.025,.03,.5,5),pole,poles,'Stack poles');
   // tied sheaves standing in rows to dry: a bundle flared at the foot, tied below the ears
-  const sheaf=mergeGeometries([new THREE.CylinderGeometry(.045,.15,.4,10,1,true).translate(0,.2,0),new THREE.CylinderGeometry(.085,.04,.1,10,1,true).translate(0,.45,0),new THREE.ConeGeometry(.085,.1,10,1,true).translate(0,.55,0)],false);
+  const stalks=[];
+  for(let k=0;k<34;k++){const a=k/34*Math.PI*2+r(-.05,.05),c=Math.cos(a),s2=Math.sin(a),pts=[[.15*r(.85,1.1),0],[.075,.2],[.036,.38],[.05,.46],[.095,.54],[.12*r(.9,1.15),.56-r(.02,.06)]];
+   const pos=[],uv=[],idx=[],w=.011;
+   pts.forEach(([rad,y],j)=>{pos.push(c*rad-s2*w,y,s2*rad+c*w,c*rad+s2*w,y,s2*rad-c*w);uv.push(0,j/5,1,j/5);});
+   for(let j=0;j<5;j++){const b=j*2;idx.push(b,b+1,b+2,b+1,b+3,b+2);}
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();stalks.push(g);}
+  const tie=new THREE.TorusGeometry(.04,.012,4,12);tie.rotateX(Math.PI/2);tie.translate(0,.38,0);tie.deleteAttribute('uv');tie.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(tie.attributes.position.count*2),2));stalks.push(tie);
+  const sheafCore=mergeGeometries([new THREE.CylinderGeometry(.045,.15,.4,10,1,true).translate(0,.2,0),new THREE.CylinderGeometry(.085,.04,.1,10,1,true).translate(0,.45,0),new THREE.ConeGeometry(.085,.1,10,1,true).translate(0,.55,0)],false);
   const sheaves=[];for(let row=0;row<3;row++)for(let k=0;k<12;k++){const x=11+k*.55+r(-.05,.05),z=-4.4-row*.9+r(-.05,.05);if(!inField(x,z))continue;sheaves.push({x,y:groundAt(x,z)-.02,z,ry:r(0,6.28),rz:r(-.08,.08),s:r(.9,1.1)});}
+  const sheaf=mergeGeometries([sheafCore.scale(.82,1,.82),...stalks],false);
   instanced(sheaf,straw,sheaves,'Drying rice sheaves',{tint:(p,c)=>c.setScalar(.8+rand()*.25)});
+ }
+
+ // ---- earthen bunds between the paddies: the exported terraces are flat slabs with square edges and a
+ // dark gap between them, so a low grassy ridge of earth now runs along every edge and both sides of the ditch
+ {
+  const bundParts=[],tufts=[];
+  const bund=(x0,z0,x1,z1,width,top,base)=>{
+   const len=Math.hypot(x1-x0,z1-z0),seg=Math.max(2,Math.ceil(len/.25)),across=8,dx=(x1-x0)/len,dz=(z1-z0)/len,nx=-dz,nz=dx,pos=[],uv=[],idx=[];
+   for(let j=0;j<=seg;j++)for(let i=0;i<=across;i++){const t=j/seg,u=i/across,wob=.04*Math.sin(t*len*2.3+x0)+.02*Math.sin(t*len*7.1),w=width*(1+.12*Math.sin(t*len*1.7+z0));
+    const x=x0+dx*len*t+nx*(u-.5)*w,z=z0+dz*len*t+nz*(u-.5)*w,y=base+(top-base+wob*.5)*Math.pow(Math.sin(Math.PI*u),.7)+.012*Math.sin(x*9+z*7);pos.push(x,y,z);uv.push(x*.65,z*.65);}
+   for(let j=0;j<seg;j++)for(let i=0;i<across;i++){const a=j*(across+1)+i,b=a+1,c=a+across+1,d=c+1;idx.push(a,c,b,b,c,d);}
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();bundParts.push(g);
+   for(let k=0;k<len*(mobile?7:13);k++){const t=rand(),o=(rand()-.5)*width*.7,x=x0+dx*len*t+nx*o,z=z0+dz*len*t+nz*o;tufts.push({x,y:top-.02-Math.abs(o)*.25,z,ry:r(0,6.28),sx:r(.8,1.3),sy:r(.12,.26),sz:r(.8,1.3),dry:rand()<.55});}
+  };
+  const rows=[8,11.2,11.8,15.2,15.8,19,19.6,22.7,23.3,26.1],level=[.29,.35,.41,.47,.53];
+  bund(-18.3,-7.95,.15,-7.95,.5,.37,.18);
+  for(let k=0;k<4;k++){const by=(rows[k*2+1]+rows[k*2+2])/2;bund(-18.3,-by,.15,-by,.62,level[k+1]+.08,level[k]-.08);}
+  bund(-18.3,-26.35,.15,-26.35,.5,level[4]+.08,level[4]-.1);
+  bund(-18.15,-7.8,-18.15,-26.5,.45,.4,.17);
+  for(const x of [-9.62,-8.93])bund(x,-7.9,x,-26.4,.26,.36,.19);
+  const g=mergeGeometries(bundParts,false);bundParts.forEach(b=>b.dispose());
+  const mesh=new THREE.Mesh(g,materials.ground);mesh.name='Earthen paddy bunds';mesh.receiveShadow=true;group.add(mesh);
+  const blade=new THREE.BufferGeometry(),bp=[],bi=[];
+  for(let k=0;k<7;k++){const a=k*.9,dx=Math.cos(a)*.03,dz=Math.sin(a)*.03,lean=.25+.2*(k%3),b=bp.length/3;bp.push(dx-.008,0,dz,dx+.008,0,dz,dx*(1+lean*4),1,dz*(1+lean*4));bi.push(b,b+1,b+2);}
+  blade.setAttribute('position',new THREE.Float32BufferAttribute(bp,3));blade.setIndex(bi);blade.computeVertexNormals();
+  const grass=windMaterial(new THREE.MeshStandardMaterial({color:0xffffff,roughness:.9,side:THREE.DoubleSide}),time,wind);
+  instanced(blade,grass,tufts,'Bund grasses',{shadow:false,tint:(p,c)=>p.dry?c.setHSL(r(.09,.13),r(.36,.48),r(.30,.40)):c.setHSL(r(.17,.23),r(.3,.42),r(.24,.33))});
+  // shallow water standing in the ditch between the two halves of the field
+  const ditch=new THREE.Mesh(new THREE.PlaneGeometry(.42,18.5).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({color:0x26291f,roughness:.3,metalness:0,envMapIntensity:.45}));
+  ditch.position.set(-9.27,.225,-17.15);ditch.receiveShadow=true;ditch.name='Ditch water';group.add(ditch);
  }
 
  let bridgeGroup=null;
  // ---- a granite slab bridge on stone piers, replacing the exported brick beam and its floating steps
  {
   land.traverse(o=>{if(o.name==='bridge_stone')o.visible=false;});
-  const cz=-5,cx=river(5),half=riverWidth(5),left=cx-half-.95,right=cx+half+.95,deck=.6,parts=[];
+  const cz=-5,cx=river(5),half=riverWidth(5),left=cx-half-.95,right=cx+half+.95,parts=[];
+  // the slabs rest directly on the bank tops, the way village slab bridges do, so the path runs straight on
+  const deck=Math.max(groundAt(left-.2,cz),groundAt(right+.2,cz))+.17;
   const bridge=new THREE.Group();bridge.name='Granite slab bridge';bridge.userData.region='bridge';group.add(bridge);
-  for(const [a,b] of [[left,cx],[cx,right]])for(let k=0;k<3;k++){const w=.34,g=new THREE.BoxGeometry(b-a+.12,.19,w-.02);g.translate((a+b)/2+r(-.02,.02),deck-.095+r(-.01,.01),cz+(k-1)*w);parts.push(g);}
+  for(const [a,b] of [[left-.25,cx],[cx,right+.25]])for(let k=0;k<3;k++){const w=.34,g=new THREE.BoxGeometry(b-a+.12,.17,w-.02);g.translate((a+b)/2+r(-.02,.02),deck-.085+r(-.012,.012),cz+(k-1)*w);g.rotateX(r(-.006,.006));parts.push(g);}
   const stack=(x0,x1,y0,y1,depth)=>{for(let y=y0;y<y1-.02;){const h=Math.min(r(.16,.24),y1-y);let x=x0;while(x<x1-.02){const w=Math.min(r(.28,.46),x1-x);const g=new THREE.BoxGeometry(w-.02,h-.02,depth+r(-.03,.03));g.translate(x+w/2,y+h/2,cz);parts.push(g);x+=w;}y+=h;}};
-  stack(cx-.3,cx+.3,-.75,deck-.19,1.25);
-  stack(left-.4,left+.35,groundAt(left,cz)-.45,deck-.19,1.3);stack(right-.35,right+.4,groundAt(right,cz)-.45,deck-.19,1.3);
-  // single granite steps where the deck meets the path on each bank
-  for(const [x,dir] of [[left-.62,-1],[right+.62,1]]){const gy=groundAt(x+dir*.2,cz),stepTop=(deck+gy)/2;const g=new THREE.BoxGeometry(.5,stepTop-gy+.12,1.0);g.translate(x,(stepTop+gy-.12)/2,cz);parts.push(g);}
+  stack(cx-.3,cx+.3,-.75,deck-.17,1.25);
+  stack(left-.3,left+.35,-.6,deck-.17,1.3);stack(right-.35,right+.3,-.6,deck-.17,1.3);
   const mesh=new THREE.Mesh(mergeGeometries(parts,false),granite);parts.forEach(p=>p.dispose());mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.region='bridge';bridge.add(mesh);
   const p=mesh.geometry.attributes.position,n=mesh.geometry.attributes.normal,uv=mesh.geometry.attributes.uv;
   for(let i=0;i<p.count;i++){if(Math.abs(n.getY(i))>.5)uv.setXY(i,p.getX(i)*.7,p.getZ(i)*.7);else if(Math.abs(n.getX(i))>.5)uv.setXY(i,p.getZ(i)*.7,p.getY(i)*.7);else uv.setXY(i,p.getX(i)*.7,p.getY(i)*.7);}

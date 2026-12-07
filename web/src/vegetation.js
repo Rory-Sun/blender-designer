@@ -22,8 +22,21 @@ const SPECIES={
 const MIX=[['evergreen',.34],['ginkgo',.20],['sweetgum',.20],['maple',.13],['turning',.13]];
 export function pickSpecies(rand){let x=rand();for(const [k,w] of MIX){if((x-=w)<0)return k;}return 'evergreen';}
 export function speciesColor(name,rand,jitter=1){const p=SPECIES[name],f=(a,j)=>a[0]+(a[1]-a[0])*rand()*j+(a[1]-a[0])*(1-j)*.5;return{h:f(p.h,jitter),sat:f(p.s,jitter),l:f(p.l,jitter)};}
-export function windMaterial(material,time,strength,kind='grass',{tint=0}={}){
+// radial: leaf cards are lit as parts of a rounded crown. Each card's normal is bent toward the direction
+// from its crown's centre (instance attribute aCrown), and back faces keep that normal instead of being
+// flipped, so a crown shades like a volume with a lit side and a shadow side rather than a heap of flat
+// cards that each catch the sun on their own.
+export function windMaterial(material,time,strength,kind='grass',{tint=0,radial=false}={}){
  material.onBeforeCompile=shader=>{
+  if(radial){
+   shader.vertexShader='attribute vec3 aCrown;\n'+shader.vertexShader.replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
+    #ifdef USE_INSTANCING
+     mat3 cardBasis=mat3(instanceMatrix);vec3 radialDir=normalize(instanceMatrix[3].xyz-aCrown+vec3(0.,.25,0.));
+     vec3 cardN=normalize(cardBasis*objectNormal);cardN*=sign(dot(cardN,radialDir)+1e-4);
+     objectNormal=transpose(cardBasis)*normalize(mix(cardN,radialDir,.72));
+    #endif`);
+   shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',THREE.ShaderChunk.normal_fragment_begin.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;','float faceDirection = 1.0;'));
+  }
   if(tint)shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
    float leafLum=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
    diffuseColor.rgb=vec3(pow(leafLum/(leafLum+.09),1.6)*${(tint*1.5).toFixed(2)});`);
@@ -41,7 +54,7 @@ export function windMaterial(material,time,strength,kind='grass',{tint=0}={}){
     transformed.z+=sin(uWindTime+phase*.73)*bend*uWindStrength*.055;
    #endif`);
  };
- material.customProgramCacheKey=()=>`countryside-wind-${kind}-${tint}`;
+ material.customProgramCacheKey=()=>`countryside-wind-${kind}-${tint}-${radial?'r':''}`;
  return material;
 }
 class GeometryBuilder{
@@ -142,23 +155,25 @@ export async function createVegetation({scene,materials,leafTexture,time,wind,mo
   const species=focal[ti]||pickSpecies(rand),tone=speciesColor(species,rand,.35);
   const floor=Math.max(.21,hillHeight(x,z)),top=4.8*s;
   trunks.cylinder([x,floor,z],[x+.18*s,floor+top,z-.12*s],.15*s,.034*s,8);
-  for(let k=0;k<7;k++){const a=k*2.4,radius=r(1.25,2.3)*s,sy=floor+(1.8+k*.35)*s,end=[x+Math.cos(a)*radius,floor+(3.5+k*.21)*s,z+Math.sin(a)*radius];trunks.cylinder([x,sy,z],end,.07*s,.012*s,5);}
-  for(let i=0;i<(mobile?100:170);i++){
+  for(let k=0;k<7;k++){const a=k*2.4,radius=r(1.0,1.65)*s,sy=floor+(1.8+k*.35)*s,end=[x+Math.cos(a)*radius,floor+(3.5+k*.21)*s,z+Math.sin(a)*radius];trunks.cylinder([x,sy,z],end,.07*s,.012*s,5);}
+  const near=ti<9,cards=near?(mobile?200:400):(mobile?100:170),size=near?[.34,.6]:[.56,.98],crown=[x,floor+4.35*s,z];
+  for(let i=0;i<cards;i++){
    const theta=r(0,6.28),v=r(-1,1),rr=Math.sqrt(1-v*v),rad=Math.pow(rand(),.35),px=x+rr*Math.cos(theta)*2.35*s*rad,pz=z+rr*Math.sin(theta)*2.15*s*rad,py=floor+4.35*s+v*1.65*s;
-   const c=speciesColor(species,rand,.5),occ=.5+.5*Math.min(1,rad*.75+(v+1)*.22);treeCards.push({x:px,y:py,z:pz,rx:r(-1.7,1.7),ry:r(0,6.28),rz:r(-1.2,1.2),s:r(.56,.98)*s,h:(tone.h+c.h)/2,sat:(tone.sat+c.sat)/2,l:((tone.l+c.l)/2)*r(.86,1.1)*occ});
+   const c=speciesColor(species,rand,.5),occ=.5+.5*Math.min(1,rad*.75+(v+1)*.22);treeCards.push({crown,x:px,y:py,z:pz,rx:r(-1.7,1.7),ry:r(0,6.28),rz:r(-1.2,1.2),s:r(size[0],size[1])*s,h:(tone.h+c.h)/2,sat:(tone.sat+c.sat)/2,l:((tone.l+c.l)/2)*r(.86,1.1)*occ});
   }
  }
  const trunkMesh=new THREE.Mesh(trunks.finish(),materials.bark);trunkMesh.name='Branching tree trunks';trunkMesh.castShadow=true;trunkMesh.receiveShadow=true;group.add(trunkMesh);
  leafTexture.colorSpace=THREE.SRGBColorSpace;
- const lm=windMaterial(new THREE.MeshStandardMaterial({map:leafTexture,color:0xffffff,alphaTest:.45,side:THREE.DoubleSide,roughness:.78}),time,wind,'leaf',{tint:1.25});
- instance(new THREE.PlaneGeometry(1,1,1,1),lm,treeCards,'Camphor leaves',group,{shadow:true});
+ const lm=windMaterial(new THREE.MeshStandardMaterial({map:leafTexture,color:0xffffff,alphaTest:.45,side:THREE.DoubleSide,roughness:.78}),time,wind,'leaf',{tint:1.25,radial:true});
+ const crownAttribute=(mesh,cards)=>mesh.geometry.setAttribute('aCrown',new THREE.InstancedBufferAttribute(new Float32Array(cards.flatMap(c=>c.crown)),3));
+ crownAttribute(instance(new THREE.PlaneGeometry(1,1,1,1),lm,treeCards,'Camphor leaves',group,{shadow:true}),treeCards);
  for(let i=0;i<(mobile?280:480);i++){
   const by=r(-15,28),side=rand()<.4?-1:1,x=river(by)+side*(riverWidth(by)+r(.3,1.1));
   if(isVillageYard(x,-by))continue;
   if(Math.abs(x-pathX(by))<.8||Math.abs(by-5)<1.2||Math.sin(by*1.7)+Math.sin(x*3.1)<.05)continue;
-  const height=r(.38,.65),bushTone=speciesColor(rand()<.62?'evergreen':rand()<.5?'maple':'turning',rand,.6);for(let leaf=0;leaf<9;leaf++)bushCards.push({x:x+r(-.15,.15),y:height+r(-.10,.12),z:-by+r(-.17,.17),rx:r(-1.5,1.5),ry:r(0,6.28),rz:r(-1,1),s:r(.17,.28),...bushTone,l:bushTone.l*r(.68,.92)});
+  const height=r(.38,.65),bushTone=speciesColor(rand()<.62?'evergreen':rand()<.5?'maple':'turning',rand,.6);const bushCentre=[x,height-.05,-by];for(let leaf=0;leaf<9;leaf++)bushCards.push({crown:bushCentre,x:x+r(-.15,.15),y:height+r(-.10,.12),z:-by+r(-.17,.17),rx:r(-1.5,1.5),ry:r(0,6.28),rz:r(-1,1),s:r(.17,.28),...bushTone,l:bushTone.l*r(.68,.92)});
  }
- instance(new THREE.PlaneGeometry(1,1),lm,bushCards,'Waterside leafy shrubs',group,{shadow:!mobile});
+ crownAttribute(instance(new THREE.PlaneGeometry(1,1),lm,bushCards,'Waterside leafy shrubs',group,{shadow:!mobile}),bushCards);
  // Actual flower geometry, kept separate from grasses so each petal catches light.
  const stemB=new GeometryBuilder(),flowerB=new GeometryBuilder();stemB.cylinder([0,0,0],[.02,.65,0],.006,.003,4);
  for(let k=0;k<7;k++){const a=k/7*Math.PI*2,dx=Math.cos(a),dz=Math.sin(a),nx=-dz,nz=dx;const p0=flowerB.vertex([dx*.012,.65,dz*.012],[0,1,0],[.5,0]),p1=flowerB.vertex([dx*.064+nx*.034,.67,dz*.064+nz*.034],[0,1,0],[0,.7]),p2=flowerB.vertex([dx*.108,.66,dz*.108],[0,1,0],[.5,1]),p3=flowerB.vertex([dx*.064-nx*.034,.67,dz*.064-nz*.034],[0,1,0],[1,.7]);flowerB.triangle(p0,p1,p2);flowerB.triangle(p0,p2,p3);}

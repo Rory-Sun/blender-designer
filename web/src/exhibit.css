@@ -4,4 +4,4 @@
 @media(max-width:480px){.header{padding:20px 16px}.title h1{font-size:27px}.title p{max-width:155px;line-height:1.65;letter-spacing:.19em}.tools{gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:160px}.icon-button{width:35px;height:35px}.icon-button svg{width:18px;height:18px}.lighting{min-height:35px;padding:8px 10px;font-size:12px}.views button{min-width:64px;padding:10px 13px 12px}.views{padding-left:9px;padding-right:9px}.hotspot{gap:5px;padding:5px}.hotspot-label{font-size:11px}.detail{bottom:134px;max-width:230px}.help{font-size:10px}.help svg{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 
-.dog-run{margin-top:14px;padding:10px 18px;border:1px solid #e6d69c88;border-radius:24px;background:#273825d9;color:#fff1c7;font:inherit;cursor:pointer;pointer-events:auto}.dog-run:hover{background:#526345}.dog-run[hidden]{display:none}
+
