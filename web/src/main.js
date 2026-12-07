@@ -14,11 +14,12 @@ import {createVillage} from './village.js';
 import {createPuppy} from './puppy.js';
 import {createHabitat} from './habitat.js';
 import {createNatureAssets} from './nature-assets.js';
+import {createAutumn} from './autumn.js';
 
 const $=id=>document.getElementById(id),canvas=$('world'),stage=$('stage'),params=new URLSearchParams(location.search),mobile=innerWidth<720;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const state={ready:false,selected:'overview',light:'sunset',motion:!reduced.matches,audio:false,frames:0,fps:0,error:null,quality:mobile?'balanced':'high',is3D:true};
-let natureAssets;
+let natureAssets,autumn;
 let composer,renderer,controls,camera,scene,creek,puppy,puppyRig,village,nature,sun,hemi,sky,environmentTarget,pmrem,transition=null,lightTransition=null,last=0,elapsed=0,lastRender=0,raf=0,disposed=false;
 const time={value:0},wind={value:.7},clock={frames:0,time:0},pickables=[],raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),v3=new THREE.Vector3(),audio=new NatureAudio();
 const presets={
@@ -86,13 +87,13 @@ function setupInteraction(){
 function runPuppy(value){if(!puppyRig)return;puppyRig.setRunning(value,elapsed);renderer.shadowMap.needsUpdate=true;if(value)setMotion(true);$('dog-run').textContent=value?'让它歇一会':'让小狗跑起来';$('dog-run').setAttribute('aria-pressed',String(value));if(!value&&state.selected==='puppy')focus('puppy');announce(value?'小狗沿着溪边小路跑起来了':'小狗慢慢停下来休息');}
 function syncFullscreen(){const active=!!document.fullscreenElement||document.body.classList.contains('immersive');$('fullscreen').setAttribute('aria-pressed',String(active));$('fullscreen').setAttribute('aria-label',active?'退出全屏':'进入全屏');resize();}
 function setMotion(value){state.motion=!!value;$('motion').setAttribute('aria-label',state.motion?'暂停自然动效':'播放自然动效');$('motion').setAttribute('aria-pressed',String(!state.motion));$('motion-icon').innerHTML=state.motion?'<path d="M8 5v14M16 5v14"/>':'<path d="m8 5 11 7-11 7Z"/>';announce(state.motion?'自然动效已播放':'自然动效已暂停，相机仍可操作');}
-function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio||1,state.quality==='balanced'?1:1.4));renderer.setSize(innerWidth,innerHeight);if(composer){composer.setPixelRatio(renderer.getPixelRatio());composer.setSize(innerWidth,innerHeight);}if(state.ready)updateHotspots();}
+function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio||1,state.quality==='balanced'?1:1.4));renderer.setSize(innerWidth,innerHeight);if(composer){composer.setPixelRatio(renderer.getPixelRatio());composer.setSize(innerWidth,innerHeight);}if(autumn)autumn.setViewport(innerHeight*renderer.getPixelRatio()*camera.projectionMatrix.elements[5]/2);if(state.ready)updateHotspots();}
 function animate(now){
  raf=requestAnimationFrame(animate);if(disposed||document.hidden)return;if(now-lastRender<1000/30)return;const dt=last?Math.min((now-last)/1000,.08):0;last=now;lastRender=now;if(state.motion)elapsed+=dt;time.value=elapsed;
  if(transition){const t=Math.min(1,(now-transition.start)/1500),e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;camera.position.lerpVectors(transition.from,transition.to,e);controls.target.lerpVectors(transition.targetFrom,transition.targetTo,e);if(t===1)transition=null;}
  if(lightTransition){const t=Math.min(1,(now-lightTransition.start)/1600),e=t*t*(3-2*t),f=lightTransition.from,to=lightTransition.to;for(const k of ['energy','hemi','elevation','azimuth','exposure','fog'])currentLight[k]=THREE.MathUtils.lerp(f[k],to[k],e);currentLight.sun.lerpColors(f.sun,new THREE.Color(to.sun),e);currentLight.sky.lerpColors(f.sky,new THREE.Color(to.sky),e);lighting(t===1);if(t===1)lightTransition=null;}
  controls.update(dt);controls.target.y=THREE.MathUtils.clamp(controls.target.y,.45,12);camera.position.y=Math.max(.7,camera.position.y);
- if(creek)creek.update(elapsed);if(puppyRig){const before=puppy.position.clone();puppyRig.update(elapsed);if(puppyRig.moving&&state.motion){renderer.shadowMap.needsUpdate=state.frames%3===0;if(state.selected==='puppy'&&!transition){const delta=puppy.position.clone().sub(before);camera.position.add(delta);controls.target.add(delta);}}}
+ if(creek)creek.update(elapsed);if(autumn)autumn.update(elapsed);if(puppyRig){const before=puppy.position.clone();puppyRig.update(elapsed);if(puppyRig.moving&&state.motion){renderer.shadowMap.needsUpdate=state.frames%3===0;if(state.selected==='puppy'&&!transition){const delta=puppy.position.clone().sub(before);camera.position.add(delta);controls.target.add(delta);}}}
  updateHotspots();if(composer)composer.render(dt);else renderer.render(scene,camera);state.frames++;clock.frames++;clock.time+=dt;if(clock.time>2){state.fps=Math.round(clock.frames/clock.time);clock.time=0;clock.frames=0;}
 }
 // Film finish on desktop: a soft highlight bloom for the low sun on water and backlit leaves, then tone
@@ -130,10 +131,11 @@ async function init(){
   natureAssets=await createNatureAssets({scene,land:land.scene,time,wind,mobile});
   nature=await createVegetation({scene,materials,leafTexture:leaf,time,wind,mobile});
   village=createVillage(scene,materials);pickables.push(village.group);
+  autumn=createAutumn({scene,materials,land:land.scene,village,leafTexture:leaf,time,wind,mobile});pickables.push(autumn.bridge);
   puppyRig=createPuppy(dog.scene);puppy=puppyRig.group;scene.add(puppy);pickables.push(puppy);
   lighting();const direction=sun.position.clone().sub(sun.target.position).normalize();creek=createCreek(scene,normal,direction,mobile);pickables.push(creek.mesh);
   const riceProxy=new THREE.Mesh(new THREE.BoxGeometry(18,1.0,18),new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false}));riceProxy.position.set(-9,.76,-17);riceProxy.userData.region='rice';scene.add(riceProxy);pickables.push(riceProxy);
-  setEnvironment();setupComposer();setupInteraction();setMotion(state.motion);
+  resize();setEnvironment();setupComposer();setupInteraction();setMotion(state.motion);
   progress(92,'风景即将展开');await renderer.compileAsync(scene,camera);renderer.shadowMap.needsUpdate=true;
   state.ready=true;document.body.dataset.ready='true';updateHotspots();if(composer)composer.render(0);else renderer.render(scene,camera);progress(100,'欢迎来到溪畔');$('loading').classList.add('complete');setTimeout(()=>$('loading').hidden=true,550);announce('三维场景已就绪。拖动环绕，滚轮拉近，点击物体探索。');
   raf=requestAnimationFrame(animate);
@@ -142,6 +144,6 @@ async function init(){
 window.addEventListener('resize',resize);document.addEventListener('visibilitychange',()=>{last=0;if(document.hidden)audio.suspend();else audio.resume();});reduced.addEventListener('change',e=>{if(e.matches)setMotion(false);if(controls)controls.enableDamping=!e.matches;});
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();state.ready=false;toast('画面正在恢复，请稍候');});canvas.addEventListener('webglcontextrestored',()=>location.reload());
 window.addEventListener('pagehide',()=>{disposed=true;cancelAnimationFrame(raf);audio.suspend();});
-window.exhibit=Object.freeze({getState:()=>({...state,camera:camera?.position.toArray(),target:controls?.target.toArray(),ripples:creek?.total||0,nature:nature?.counts,natureAssets:natureAssets?.counts,village:village?.counts,puppy:puppyRig?{running:puppyRig.running,position:puppy.position.toArray(),joints:puppyRig.joints,motion:puppyRig.diagnostics}:null,renderInfo:renderer?{calls:renderer.info.render.calls,triangles:renderer.info.render.triangles}:null}),focus,setLight,setMotion,runPuppy,project:id=>{const h=hotspotDefs.find(h=>h.id===id);if(!h||!camera)return null;const p=h.pos.clone().project(camera);return{x:(p.x*.5+.5)*innerWidth,y:(-p.y*.5+.5)*innerHeight};}});
+window.exhibit=Object.freeze({getState:()=>({...state,camera:camera?.position.toArray(),target:controls?.target.toArray(),ripples:creek?.total||0,nature:nature?.counts,natureAssets:natureAssets?.counts,autumn:autumn?.counts,village:village?.counts,puppy:puppyRig?{running:puppyRig.running,position:puppy.position.toArray(),joints:puppyRig.joints,motion:puppyRig.diagnostics}:null,renderInfo:renderer?{calls:renderer.info.render.calls,triangles:renderer.info.render.triangles}:null}),focus,setLight,setMotion,runPuppy,project:id=>{const h=hotspotDefs.find(h=>h.id===id);if(!h||!camera)return null;const p=h.pos.clone().project(camera);return{x:(p.x*.5+.5)*innerWidth,y:(-p.y*.5+.5)*innerHeight};}});
 if(params.has("debug"))window.__debug={get scene(){return scene;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},THREE};
 init();
