@@ -19,12 +19,12 @@ export async function createNatureAssets({scene,land,time,wind,mobile}){
   const by=r(-15,7),side=rng()<.66?-1:1,x=river(by)+side*(riverWidth(by)+r(.88,side<0?8:4));
   if(isVillageYard(x,-by)||Math.abs(x-pathX(by))<.77||Math.abs(by-5)<1.2)continue;
   if(rng()>.56+.28*Math.sin(x*1.7+by*.8))continue;
-  const v=grasses[Math.floor(rng()*grasses.length)];place(v,{x,y:.25,z:-by,s:r(.19,.32)/v.size.y,ry:r(0,6.28),shade:r(.76,1)},'grass');grassCount++;
+  const v=grasses[Math.floor(rng()*grasses.length)];const dry=rng()<.62;place(v,{x,y:.25,z:-by,s:r(.19,.32)/v.size.y,ry:r(0,6.28),hsl:dry?[r(.095,.13),r(.38,.52),r(.50,.64)]:[r(.17,.23),r(.26,.40),r(.34,.46)]},'grass');grassCount++;
  }
  for(let i=0;i<(mobile?22:40);i++){
   const by=r(-12,22),side=rng()<.48?-1:1,x=river(by)+side*(riverWidth(by)+r(.85,1.2));
   if(Math.abs(x-pathX(by))<.8||Math.abs(by-5)<1.4||isVillageYard(x,-by))continue;
-  const v=ferns[i%ferns.length];place(v,{x,y:.255,z:-by,s:r(.32,.50),ry:r(0,6.28),shade:r(.75,.95)},'fern');fernCount++;
+  const v=ferns[i%ferns.length];place(v,{x,y:.255,z:-by,s:r(.32,.50),ry:r(0,6.28),hsl:rng()<.5?[r(.07,.10),r(.50,.62),r(.38,.48)]:[r(.19,.24),r(.30,.42),r(.30,.40)]},'fern');fernCount++;
  }
  for(let i=0;i<(mobile?40:65);i++){
   const by=r(-14,25),side=rng()<.5?-1:1,d=r(-.12,.48);if(Math.abs(by-5)<1.0)continue;
@@ -35,8 +35,8 @@ export async function createNatureAssets({scene,land,time,wind,mobile}){
  for(let i=0;i<7;i++){const by=-10+i*4.7,v=rocks[i%rocks.length],s=r(.18,.25);place(v,{x:river(by)+r(-.8,.8),y:-.49,z:-by,s,ry:r(0,6.28),shade:.72},'rock');rockCount++;}
  for(const {v,kind,poses} of batches.values()){
   const mat=v.material;mat.metalness=0;mat.roughness=kind==='rock'?.82:.92;mat.envMapIntensity=.28;
-  if(kind!=='rock'){mat.alphaMap=masks[kind==='grass'?0:1];mat.side=THREE.DoubleSide;mat.alphaTest=Math.max(.35,mat.alphaTest);mat.transparent=false;windMaterial(mat,time,wind);}
-  const mesh=new THREE.InstancedMesh(v.geometry,mat,poses.length);poses.forEach((p,i)=>{dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.ry,0);dummy.scale.setScalar(p.s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,c.setScalar(p.shade));});mesh.name=`${kind}: ${v.name}`;mesh.castShadow=kind==='rock';mesh.receiveShadow=true;mesh.computeBoundingSphere();group.add(mesh);
+  if(kind!=='rock'){mat.alphaMap=masks[kind==='grass'?0:1];mat.side=THREE.DoubleSide;mat.alphaTest=Math.max(.35,mat.alphaTest);mat.transparent=false;mat.color.set(0xffffff);windMaterial(mat,time,wind,'grass',{tint:1.15});}
+  const mesh=new THREE.InstancedMesh(v.geometry,mat,poses.length);poses.forEach((p,i)=>{dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.ry,0);dummy.scale.setScalar(p.s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,p.hsl?c.setHSL(...p.hsl):c.setScalar(p.shade));});mesh.name=`${kind}: ${v.name}`;mesh.castShadow=kind==='rock';mesh.receiveShadow=true;mesh.computeBoundingSphere();group.add(mesh);
  }
  // Remove the old low-poly bank stones only after replacements have loaded.
  land.traverse(o=>{

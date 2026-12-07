@@ -29,3 +29,6 @@ preview-desktop.png、preview-puppy.png、preview-mobile.png 是早期版本浏�
 
 近景草丛、蕨类和苔藓溪石采用 Poly Haven CC0 模型与 1K 纹理，来源见 `assets/nature/sources.json`。`src/nature-assets.js` 保留纹理坐标、补充叶片透明遮罩并批量实例化；移动端减少实例数量。岸坡原网格同步调整高度以衔接湿岸。
 小狗动作增加肩部滑动、胸腔呼吸、耳朵惯性与平滑起停；嗅闻时降低头部。脚掌仍采用世界坐标接触约束。毛发目前仍属于模型和纹理表现，未实现独立毛发模拟。
+
+秋色：`src/vegetation.js` 的 SPECIES 定义五种树（常绿樟、银杏、枫香、红枫、半黄），叶片贴图只取亮度，颜色由实例色决定；稻子为成熟金黄，近半的草已枯黄。暖夕为 13° 低角度侧光。桌面端经 EffectComposer 加柔和泛光、色调映射与暗角，移动端或 `?post=0` 直接渲染。
+导出的地面网格有一片三角面朝下，`main.js` 的 faceUp 在加载时把它们翻正，否则会被背面剔除、露出下方的黑色底层地形。`?debug` 会在 window.__debug 暴露场景与相机，便于排查。

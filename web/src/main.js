@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {Sky} from 'three/addons/objects/Sky.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {createVegetation,hillHeight,random,river,riverWidth} from './vegetation.js';
 import {createCreek} from './water.js';
 import {NatureAudio} from './audio.js';
@@ -14,7 +19,7 @@ const $=id=>document.getElementById(id),canvas=$('world'),stage=$('stage'),param
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const state={ready:false,selected:'overview',light:'sunset',motion:!reduced.matches,audio:false,frames:0,fps:0,error:null,quality:mobile?'balanced':'high',is3D:true};
 let natureAssets;
-let renderer,controls,camera,scene,creek,puppy,puppyRig,village,nature,sun,hemi,sky,environmentTarget,pmrem,transition=null,lightTransition=null,last=0,elapsed=0,lastRender=0,raf=0,disposed=false;
+let composer,renderer,controls,camera,scene,creek,puppy,puppyRig,village,nature,sun,hemi,sky,environmentTarget,pmrem,transition=null,lightTransition=null,last=0,elapsed=0,lastRender=0,raf=0,disposed=false;
 const time={value:0},wind={value:.7},clock={frames:0,time:0},pickables=[],raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),v3=new THREE.Vector3(),audio=new NatureAudio();
 const presets={
  overview:{position:[-5.7,2.85,12.8],target:[.5,1.2,-10.5]},
@@ -25,14 +30,22 @@ const presets={
 };
 const details={overview:['溪畔秋日','拖动环绕 · 滚轮拉近 · 点击探索'],bridge:['溪上的石桥','石板上的苔痕，记录着日复一日的水声。'],rice:['风经过稻田','稻穗微微俯身，阳光落在叶尖。'],puppy:['溪边的小伙伴','沿着小路小跑，偶尔停下来观察、闻闻草木。'],village:['山脚的农舍','灰瓦、土墙与树影，是山村熟悉的颜色。']};
 const hotspotDefs=[{id:'bridge',label:'石桥',pos:new THREE.Vector3(2.6,1.25,-5)},{id:'puppy',label:'小狗',pos:new THREE.Vector3(-2.18,1.22,5.2)},{id:'village',label:'农舍',pos:new THREE.Vector3(5.3,3.55,-22.2)}];
-const modes={sunset:{label:'暖夕',sun:0xffd69a,sky:0xb5c9ca,energy:3.1,hemi:.88,elevation:32,azimuth:315,exposure:.78,fog:.012},day:{label:'晴日',sun:0xfff3d6,sky:0xb4d1da,energy:3.1,hemi:.88,elevation:50,azimuth:330,exposure:.8,fog:.009},mist:{label:'晨雾',sun:0xf6e4bd,sky:0xc1ceca,energy:2.0,hemi:.85,elevation:18,azimuth:300,exposure:.85,fog:.020}};
+const modes={sunset:{label:'暖夕',sun:0xffb86b,sky:0xcdb995,energy:3.6,hemi:.78,elevation:13,azimuth:258,exposure:.86,fog:.0085},day:{label:'晴日',sun:0xfff0d2,sky:0xbcd3dc,energy:3.3,hemi:.8,elevation:44,azimuth:330,exposure:.8,fog:.008},mist:{label:'晨雾',sun:0xf6e4bd,sky:0xc1ceca,energy:2.0,hemi:.85,elevation:18,azimuth:300,exposure:.85,fog:.020}};
 const currentLight={...modes.sunset,sun:new THREE.Color(modes.sunset.sun),sky:new THREE.Color(modes.sunset.sky)};
 function progress(value,label){const n=Math.max(Number($('progress').dataset.value||0),value);$('progress').dataset.value=n;$('progress').style.width=n+'%';$('loading-label').textContent=label;}
 function textureSet(loader,prefix){return Promise.all(['color','normal','rough'].map(channel=>loader.loadAsync(`./assets/${prefix}-${channel}.jpg`)));}
 function materialFrom(maps,options={}){const [map,normalMap,roughnessMap]=maps;map.colorSpace=THREE.SRGBColorSpace;for(const t of maps){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());}return new THREE.MeshStandardMaterial({map,normalMap,roughnessMap,normalScale:new THREE.Vector2(.65,.65),roughness:.93,...options});}
+// Part of the exported valley floor has downward-facing triangles (the paddies and the bank west of the
+// path); back-face culling dropped them and left black holes onto the sunken base terrain. Flip any
+// triangle whose face normal points down so the ground is continuous.
+function faceUp(mesh){
+ const g=mesh.geometry,p=g.attributes.position,idx=g.index;if(!idx)return 0;const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();let flipped=0;
+ for(let i=0;i<idx.count;i+=3){a.fromBufferAttribute(p,idx.getX(i));b.fromBufferAttribute(p,idx.getX(i+1));c.fromBufferAttribute(p,idx.getX(i+2));b.sub(a);c.sub(a);const n=b.clone().cross(c);if(n.y<-.2*n.length()){const t=idx.getX(i+1);idx.setX(i+1,idx.getX(i+2));idx.setX(i+2,t);flipped++;}}
+ if(flipped){idx.needsUpdate=true;g.computeVertexNormals();}return flipped;
+}
 function addMountains(material){
  const g=new THREE.PlaneGeometry(210,220,130,140);g.rotateX(-Math.PI/2);g.translate(0,0,-40);const p=g.attributes.position,colors=[];const c=new THREE.Color();
- for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),h=hillHeight(x,z);p.setY(i,h);g.attributes.uv.setXY(i,x*.13,z*.13);const f=(Math.sin(x*.34+z*.57)+1)*.5;c.setHSL(.25-f*.025,.18+f*.09,.27+f*.06);colors.push(c.r,c.g,c.b);}
+ for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),h=hillHeight(x,z);p.setY(i,h);g.attributes.uv.setXY(i,x*.13,z*.13);const f=(Math.sin(x*.34+z*.57)+1)*.5;c.setHSL(.15-f*.06,.30+f*.14,.27+f*.05);colors.push(c.r,c.g,c.b);}
  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.computeVertexNormals();
  const mat=material.clone();mat.vertexColors=true;mat.color.set(0xa4b380);const o=new THREE.Mesh(g,mat);o.name='Mountain valley terrain';o.receiveShadow=true;scene.add(o);
 }
@@ -73,14 +86,29 @@ function setupInteraction(){
 function runPuppy(value){if(!puppyRig)return;puppyRig.setRunning(value,elapsed);renderer.shadowMap.needsUpdate=true;if(value)setMotion(true);$('dog-run').textContent=value?'让它歇一会':'让小狗跑起来';$('dog-run').setAttribute('aria-pressed',String(value));if(!value&&state.selected==='puppy')focus('puppy');announce(value?'小狗沿着溪边小路跑起来了':'小狗慢慢停下来休息');}
 function syncFullscreen(){const active=!!document.fullscreenElement||document.body.classList.contains('immersive');$('fullscreen').setAttribute('aria-pressed',String(active));$('fullscreen').setAttribute('aria-label',active?'退出全屏':'进入全屏');resize();}
 function setMotion(value){state.motion=!!value;$('motion').setAttribute('aria-label',state.motion?'暂停自然动效':'播放自然动效');$('motion').setAttribute('aria-pressed',String(!state.motion));$('motion-icon').innerHTML=state.motion?'<path d="M8 5v14M16 5v14"/>':'<path d="m8 5 11 7-11 7Z"/>';announce(state.motion?'自然动效已播放':'自然动效已暂停，相机仍可操作');}
-function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,state.quality==='balanced'?1:1.4));if(state.ready)updateHotspots();}
+function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio||1,state.quality==='balanced'?1:1.4));renderer.setSize(innerWidth,innerHeight);if(composer){composer.setPixelRatio(renderer.getPixelRatio());composer.setSize(innerWidth,innerHeight);}if(state.ready)updateHotspots();}
 function animate(now){
  raf=requestAnimationFrame(animate);if(disposed||document.hidden)return;if(now-lastRender<1000/30)return;const dt=last?Math.min((now-last)/1000,.08):0;last=now;lastRender=now;if(state.motion)elapsed+=dt;time.value=elapsed;
  if(transition){const t=Math.min(1,(now-transition.start)/1500),e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;camera.position.lerpVectors(transition.from,transition.to,e);controls.target.lerpVectors(transition.targetFrom,transition.targetTo,e);if(t===1)transition=null;}
  if(lightTransition){const t=Math.min(1,(now-lightTransition.start)/1600),e=t*t*(3-2*t),f=lightTransition.from,to=lightTransition.to;for(const k of ['energy','hemi','elevation','azimuth','exposure','fog'])currentLight[k]=THREE.MathUtils.lerp(f[k],to[k],e);currentLight.sun.lerpColors(f.sun,new THREE.Color(to.sun),e);currentLight.sky.lerpColors(f.sky,new THREE.Color(to.sky),e);lighting(t===1);if(t===1)lightTransition=null;}
  controls.update(dt);controls.target.y=THREE.MathUtils.clamp(controls.target.y,.45,12);camera.position.y=Math.max(.7,camera.position.y);
  if(creek)creek.update(elapsed);if(puppyRig){const before=puppy.position.clone();puppyRig.update(elapsed);if(puppyRig.moving&&state.motion){renderer.shadowMap.needsUpdate=state.frames%3===0;if(state.selected==='puppy'&&!transition){const delta=puppy.position.clone().sub(before);camera.position.add(delta);controls.target.add(delta);}}}
- updateHotspots();renderer.render(scene,camera);state.frames++;clock.frames++;clock.time+=dt;if(clock.time>2){state.fps=Math.round(clock.frames/clock.time);clock.time=0;clock.frames=0;}
+ updateHotspots();if(composer)composer.render(dt);else renderer.render(scene,camera);state.frames++;clock.frames++;clock.time+=dt;if(clock.time>2){state.fps=Math.round(clock.frames/clock.time);clock.time=0;clock.frames=0;}
+}
+// Film finish on desktop: a soft highlight bloom for the low sun on water and backlit leaves, then tone
+// mapping, then a gentle vignette. Phones (and ?post=0) render straight to the canvas.
+const Grade={uniforms:{tDiffuse:{value:null},uVignette:{value:.32}},vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:`uniform sampler2D tDiffuse;uniform float uVignette;varying vec2 vUv;
+ void main(){vec4 c=texture2D(tDiffuse,vUv);vec2 q=vUv-.5;float v=1.-uVignette*smoothstep(.18,.85,dot(q,q)*2.2);
+  float l=dot(c.rgb,vec3(.2126,.7152,.0722));c.rgb=mix(vec3(l),c.rgb,1.06);c.rgb=(c.rgb-.5)*1.04+.5;
+  c.rgb*=v;c.rgb+=vec3(.012,.006,-.004)*(1.-l);gl_FragColor=vec4(clamp(c.rgb,0.,1.),c.a);}`};
+function setupComposer(){
+ if(mobile||params.get('post')==='0')return;
+ const target=new THREE.WebGLRenderTarget(innerWidth,innerHeight,{type:THREE.HalfFloatType,samples:4});
+ composer=new EffectComposer(renderer,target);composer.setPixelRatio(renderer.getPixelRatio());composer.setSize(innerWidth,innerHeight);
+ composer.addPass(new RenderPass(scene,camera));
+ composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.12,.5,.95));
+ composer.addPass(new OutputPass());composer.addPass(new ShaderPass(Grade));
 }
 async function init(){
  try{
@@ -95,7 +123,7 @@ async function init(){
   const loader=new THREE.TextureLoader(),gltfLoader=new GLTFLoader();let completed=0;const loaded=p=>p.then(v=>{completed++;progress(10+completed*5,'阳光正落在草木之间');return v;});
   const [stone,plaster,ground,soil,bark,roof,wood,leaf,normal,land,dog]=await Promise.all([textureSet(loader,'stone'),textureSet(loader,'wall-detail'),textureSet(loader,'ground'),textureSet(loader,'soil'),textureSet(loader,'bark'),textureSet(loader,'slate-detail'),textureSet(loader,'wood'),loader.loadAsync('./assets/leaves.png'),loader.loadAsync('./assets/water-normal.jpg'),gltfLoader.loadAsync('./assets/countryside.glb'),gltfLoader.loadAsync('./assets/puppy-fluffy.glb')].map(loaded));
   const materials={stone:materialFrom(stone,{color:0xc6c3aa}),plaster:materialFrom(plaster,{color:0xe9e1c7}),ground:materialFrom(ground,{color:0xc3c9a4}),soil:materialFrom(soil,{color:0xe0cba4}),bark:materialFrom(bark,{color:0xb7b399}),roof:materialFrom(roof,{color:0x9eaa9c}),wood:materialFrom(wood,{color:0x9a8870}),dark:new THREE.MeshStandardMaterial({color:0x182219,roughness:.95})};materials.earthwall=materials.plaster.clone();materials.earthwall.color.set(0xd5bc85);materials.rock=materials.stone.clone();materials.rock.color.set(0x969d88);
-  scene.add(land.scene);land.scene.traverse(o=>{if(!o.isMesh)return;if(o.userData.region==='village'||o.name.startsWith('village_')){o.visible=false;return;}const key=o.userData.surface||o.name.split('_').at(-1);if(key==='soil'){o.visible=false;return;}o.material=materials[key]||materials.stone;o.castShadow=key!=='ground'&&key!=='soil';o.receiveShadow=true;o.userData.region=o.userData.region||o.name.split('_')[0];if(['bridge','village'].includes(o.userData.region))pickables.push(o);});
+  scene.add(land.scene);land.scene.traverse(o=>{if(!o.isMesh)return;if(o.userData.region==='village'||o.name.startsWith('village_')){o.visible=false;return;}const key=o.userData.surface||o.name.split('_').at(-1);if(key==='soil'){o.visible=false;return;}if(o.name==='terrain_ground'||o.name==='terrain_soil')faceUp(o);o.material=materials[key]||materials.stone;o.castShadow=key!=='ground'&&key!=='soil';o.receiveShadow=true;o.userData.region=o.userData.region||o.name.split('_')[0];if(['bridge','village'].includes(o.userData.region))pickables.push(o);});
   addMountains(materials.ground);
   createHabitat(scene,materials,mobile);
   progress(73,'草木随风，溪水有声');
@@ -105,9 +133,9 @@ async function init(){
   puppyRig=createPuppy(dog.scene);puppy=puppyRig.group;scene.add(puppy);pickables.push(puppy);
   lighting();const direction=sun.position.clone().sub(sun.target.position).normalize();creek=createCreek(scene,normal,direction,mobile);pickables.push(creek.mesh);
   const riceProxy=new THREE.Mesh(new THREE.BoxGeometry(18,1.0,18),new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false}));riceProxy.position.set(-9,.76,-17);riceProxy.userData.region='rice';scene.add(riceProxy);pickables.push(riceProxy);
-  setEnvironment();setupInteraction();setMotion(state.motion);
+  setEnvironment();setupComposer();setupInteraction();setMotion(state.motion);
   progress(92,'风景即将展开');await renderer.compileAsync(scene,camera);renderer.shadowMap.needsUpdate=true;
-  state.ready=true;document.body.dataset.ready='true';updateHotspots();renderer.render(scene,camera);progress(100,'欢迎来到溪畔');$('loading').classList.add('complete');setTimeout(()=>$('loading').hidden=true,550);announce('三维场景已就绪。拖动环绕，滚轮拉近，点击物体探索。');
+  state.ready=true;document.body.dataset.ready='true';updateHotspots();if(composer)composer.render(0);else renderer.render(scene,camera);progress(100,'欢迎来到溪畔');$('loading').classList.add('complete');setTimeout(()=>$('loading').hidden=true,550);announce('三维场景已就绪。拖动环绕，滚轮拉近，点击物体探索。');
   raf=requestAnimationFrame(animate);
  }catch(error){state.error=String(error.message||error);console.error('Countryside initialization failed',error);$('loading').classList.add('error');$('loading-label').textContent='暂时没能展开三维风景';$('load-error').hidden=false;$('retry').addEventListener('click',()=>location.reload());}
 }
@@ -115,4 +143,5 @@ window.addEventListener('resize',resize);document.addEventListener('visibilitych
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();state.ready=false;toast('画面正在恢复，请稍候');});canvas.addEventListener('webglcontextrestored',()=>location.reload());
 window.addEventListener('pagehide',()=>{disposed=true;cancelAnimationFrame(raf);audio.suspend();});
 window.exhibit=Object.freeze({getState:()=>({...state,camera:camera?.position.toArray(),target:controls?.target.toArray(),ripples:creek?.total||0,nature:nature?.counts,natureAssets:natureAssets?.counts,village:village?.counts,puppy:puppyRig?{running:puppyRig.running,position:puppy.position.toArray(),joints:puppyRig.joints,motion:puppyRig.diagnostics}:null,renderInfo:renderer?{calls:renderer.info.render.calls,triangles:renderer.info.render.triangles}:null}),focus,setLight,setMotion,runPuppy,project:id=>{const h=hotspotDefs.find(h=>h.id===id);if(!h||!camera)return null;const p=h.pos.clone().project(camera);return{x:(p.x*.5+.5)*innerWidth,y:(-p.y*.5+.5)*innerHeight};}});
+if(params.has("debug"))window.__debug={get scene(){return scene;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},THREE};
 init();

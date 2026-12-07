@@ -14,7 +14,7 @@ export function createHabitat(scene,materials,mobile){
     float bankCenter=2.1+1.1*sin(bankAlong*.16-.3);
     float bankLimit=2.9+.25*cos(bankAlong*.22);
     float bankWet=(1.-smoothstep(-.23,.20,vBankPosition.y))*(1.-smoothstep(bankLimit-.2,bankLimit,abs(vBankPosition.x-bankCenter)));
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.105,.12,.068),.24);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.13,.08),.16);
     diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.49,.56,.53),bankWet);`);
    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n roughnessFactor=mix(roughnessFactor,.58,bankWet);');
   };material.customProgramCacheKey=()=> 'damp-bank-height-v2';
