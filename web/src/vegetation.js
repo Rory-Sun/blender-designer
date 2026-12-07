@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {isVillageYard} from './village-layout.js';
+import {lateTexture} from './late.js';
 
 export function random(seed=73){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 export const river=y=>2.1+1.1*Math.sin(y*.16-.3);
@@ -99,7 +100,7 @@ function instance(geometry,material,placements,name,group,{shadow=false,colors=t
  mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;mesh.name=name;mesh.castShadow=shadow;mesh.receiveShadow=true;mesh.computeBoundingSphere();group.add(mesh);return mesh;
 }
 let forestPending=null;
-export function prefetchForest(){return forestPending??=new THREE.TextureLoader().loadAsync('./assets/tree.webp');}
+export function prefetchForest(){return forestPending??=Promise.resolve(lateTexture('./assets/tree.webp','clear'));}
 export async function createVegetation({scene,materials,leafTexture,time,wind,mobile=false}){
  const rand=random(112),group=new THREE.Group();group.name='Wind-animated botanical instances';scene.add(group);
  const r=(a,b)=>a+(b-a)*rand(),grassPositions=[],ricePositions=[],treeCards=[],bushCards=[];

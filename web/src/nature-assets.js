@@ -16,7 +16,7 @@ export async function createNatureAssets({scene,land,time,wind,mobile}){
  const {loaded:loadedPromise,masks:maskPromise}=prefetchNature();
  const loaded=await loadedPromise,masks=await maskPromise;for(const t of masks)t.flipY=false;
  const variants=loaded.map(g=>{const meshes=[];g.scene.updateMatrixWorld(true);g.scene.traverse(o=>{if(!o.isMesh)return;const geometry=o.geometry.clone();geometry.computeBoundingBox();const box=geometry.boundingBox,center=box.getCenter(new THREE.Vector3());geometry.translate(-center.x,-box.min.y,-center.z);const size=box.getSize(new THREE.Vector3());meshes.push({geometry,material:o.material.clone(),size,name:o.name});});return meshes;});
- const group=new THREE.Group();group.name='Scanned grasses ferns and mossy creek stones';scene.add(group);
+ const group=new THREE.Group();group.name='Scanned grasses ferns and mossy creek stones';
  const rng=random(364),r=(a,b)=>a+rng()*(b-a),dummy=new THREE.Object3D(),c=new THREE.Color(),batches=new Map();
  function place(v,p,kind){const key=kind+v.name;let batch=batches.get(key);if(!batch){batch={v,kind,poses:[]};batches.set(key,batch);}batch.poses.push(p);}
  const grasses=variants[0].filter(v=>/small_|mid_|tall_/.test(v.name)&&v.geometry.index.count<3600),ferns=variants[1],rocks=[variants[2][2],variants[2][5],variants[2][0]];
@@ -45,7 +45,7 @@ export async function createNatureAssets({scene,land,time,wind,mobile}){
   const mesh=new THREE.InstancedMesh(v.geometry,mat,poses.length);poses.forEach((p,i)=>{dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.ry,0);dummy.scale.setScalar(p.s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,p.hsl?c.setHSL(...p.hsl):c.setScalar(p.shade));});mesh.name=`${kind}: ${v.name}`;mesh.castShadow=kind==='rock';mesh.receiveShadow=true;mesh.computeBoundingSphere();group.add(mesh);
  }
  // Remove the old low-poly bank stones only after replacements have loaded.
- land.traverse(o=>{
+ const apply=()=>{scene.add(group);land.traverse(o=>{
   if(!o.isMesh)return;if(o.name==='terrain_rock'){o.visible=false;return;}
   if(o.name!=='terrain_ground')return;
   const g=o.geometry.clone(),p=g.attributes.position;
@@ -58,5 +58,6 @@ export async function createNatureAssets({scene,land,time,wind,mobile}){
    p.setY(i,THREE.MathUtils.lerp(y,target,fade));
   }g.computeVertexNormals();g.computeBoundingSphere();o.geometry=g;
  });
- return{group,counts:{grassClumps:grassCount,ferns:fernCount,stones:rockCount}};
+ };
+ return{group,apply,counts:{grassClumps:grassCount,ferns:fernCount,stones:rockCount}};
 }
